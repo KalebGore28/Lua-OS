@@ -11,3 +11,5 @@ system/exe/._teamviewer.lua
 ._.git
 ._.gitattributes
 ._eeprom.lua
+boot/._4_pcidevices.lua
+boot/._run.lua

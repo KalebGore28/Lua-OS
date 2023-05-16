@@ -17,7 +17,7 @@ listen(Case)
 print("Initalizing Drives...")
 local filesystemLib = require("filesystem")
 local jsonLib = require("json")
-local jsontable = filesystemLib:read("/root/luaos/system/resources/drives.json")
+local jsontable = filesystemLib:read("/root/Lua-OS/system/drives.json")
 if jsontable ~= "" then
     local lua_table = jsonLib.decode(jsontable)
     filesystemLib.drives.all = lua_table
