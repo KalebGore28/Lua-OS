@@ -2,7 +2,6 @@
 local bootEntries = {}
 local bootOrder = {}
 local bootFolder = "/root/Lua-OS/boot"
-local filesystem = filesystem
 
 --local functions--
 local insert, sort, concat, childs, path, doFile =
