@@ -13,3 +13,9 @@ system/exe/._teamviewer.lua
 ._eeprom.lua
 boot/._4_pcidevices.lua
 boot/._run.lua
+boot/._1_basefuncs.lua
+.vscode/._settings.json
+boot/._2_core.lua
+boot/._3_configure.lua
+boot/._5_threads.lua
+._.vscode

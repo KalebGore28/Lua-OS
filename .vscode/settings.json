@@ -1,0 +1,9 @@
+{
+    "Lua.diagnostics.globals": [
+        "filesystem",
+        "luaos",
+        "computer",
+        "findClass",
+        "event"
+    ]
+}

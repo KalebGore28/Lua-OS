@@ -2,6 +2,7 @@
 local bootEntries = {}
 local bootOrder = {}
 local bootFolder = "/root/Lua-OS/boot"
+local filesystem = filesystem
 
 --local functions--
 local insert, sort, concat, childs, path, doFile =
@@ -26,7 +27,7 @@ sort(bootOrder)
 for _, num in pairs(bootOrder) do
 	for _, entry in pairs(bootEntries[num]) do
 		local path = path(bootFolder, entry)
-		print(concat({"Run boot-script '",path,"'"}))
+		print(concat({"Running boot-script '",path,"'"}))
 		doFile(path)
 	end
 end

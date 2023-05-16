@@ -14,15 +14,15 @@ if tostring(match(tostring(Case.nick),"%d%d%d%d%d%d%d%d%d")) ~= tostring(Case.ha
 end
 listen(Case)
 
-print("Initalizing Drives...")
-local filesystemLib = require("filesystem")
-local jsonLib = require("json")
-local jsontable = filesystemLib:read("/root/Lua-OS/system/drives.json")
-if jsontable ~= "" then
-    local lua_table = jsonLib.decode(jsontable)
-    filesystemLib.drives.all = lua_table
-end
-filesystemLib:autodetect()
+print("Initalizing Drive(s)...")
+--local filesystemLib = require("filesystem")
+--local jsonLib = require("json")
+--local jsontable = filesystemLib:read("/root/Lua-OS/system/drives.json")
+--if jsontable ~= "" then
+--    local lua_table = jsonLib.decode(jsontable)
+--    filesystemLib.drives.all = lua_table
+--end
+--filesystemLib:autodetect()
 
 print("Initalizing Intcard...")
 local internetLib = require("internet")
@@ -32,25 +32,25 @@ if Intcard == nil then
 end
 
 print("Initializing Netcard(s)...")
-local networkLib = require("network")
-local path = "/root/luaos/system/protocols/local/"
-local local_protocols = {}
-for i, protocol_file in pairs(filesystem.childs(path)) do
-local ptable = filesystem.doFile(path..protocol_file)
-local pname = string.gsub(protocol_file,".lua","")
-local_protocols[pname] = ptable
-end
-networkLib.local_protocols = local_protocols
+--local networkLib = require("network")
+--local path = "/root/luaos/system/protocols/local/"
+--local local_protocols = {}
+--for i, protocol_file in pairs(filesystem.childs(path)) do
+--local ptable = filesystem.doFile(path..protocol_file)
+--local pname = string.gsub(protocol_file,".lua","")
+--local_protocols[pname] = ptable
+--end
+--networkLib.local_protocols = local_protocols
 
-local networkLib = require("network")
-networkLib:autodetect()
-if Netcards[1] == nil then
-    print("NO NETWORK CARD INSTALLED!!")
-end
+--local networkLib = require("network")
+--networkLib:autodetect()
+--if Netcards[1] == nil then
+--    print("NO NETWORK CARD INSTALLED!!")
+--end
 
-print("Initializing GPU(s)...")
-local gpuLib = require("gpu")
-gpuLib:autodetect()
-if GPUs[1] == nil then
-    print("NO GPU INSTALLED!!")
-end
+--print("Initializing GPU(s)...")
+--local gpuLib = require("gpu")
+--gpuLib:autodetect()
+--if GPUs[1] == nil then
+--    print("NO GPU INSTALLED!!")
+--end

@@ -1,4 +1,4 @@
-local prvte_luaos = {
+luaos = {
     _private = {
         _permissions = {},
         _envs = {},
@@ -27,5 +27,3 @@ local prvte_luaos = {
         },
     },
 }
-
-luaos = protectedTable(prvte_luaos)
