@@ -48,9 +48,14 @@ print("Initializing Netcard(s)...")
 --    print("NO NETWORK CARD INSTALLED!!")
 --end
 
---print("Initializing GPU(s)...")
---local gpuLib = require("gpu")
---gpuLib:autodetect()
---if GPUs[1] == nil then
---    print("NO GPU INSTALLED!!")
---end
+print("Initializing GPU(s)...")
+for i, gpu in pairs(GPUs) do
+    if Screens[i] ~= nil then
+        print("GPU"..i.." found! Binding to "..tostring(Screens[i]))
+        gpu:bindscreen(Screens[i])
+        event.listen(gpu)
+    else
+        print("WARNING! No screen found to bind to GPU"..i.."!")
+        table.remove(GPUs)
+    end
+end
