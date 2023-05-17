@@ -28,16 +28,6 @@ function networkLib.autodetect(self)
         end
     end
 
-    -- Checks if netcard is already assigned.
-    local findNetcard = function(found_netcard)
-        for assigned_netcard, _ in pairs(self.netcards) do
-            if assigned_netcard == found_netcard then
-                return true
-            end
-        end
-        return false
-    end
-
     -- Checks and removes invalid or removed netcards.
     local netcardStatus = function()
         for netcard, nettable in pairs(self.netcards) do
@@ -51,7 +41,7 @@ function networkLib.autodetect(self)
 
     -- Assigns new netcards.
     for i, Netcard in pairs(Netcards) do
-        if not findNetcard(Netcard) then
+        if not self.netcards[Netcard] then
             if not pcall(function()
                 Netcard:closeAll()
                 listen(Netcard)

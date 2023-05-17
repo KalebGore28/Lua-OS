@@ -14,16 +14,6 @@ local running, getPCIDevices =
 function internetLib.autodetect(self)
     local Intcards = getPCIDevices(findClass("FINInternetCard"))
 
-    -- Checks if internet card is already assigned.
-    local findIntcard = function(found_intcard)
-        for _, found_intcard in pairs(Intcards) do
-            if self.intcard == found_intcard then
-                return true
-            end
-            return false
-        end
-    end
-
     -- Checks and removes invalid or removed internet card.
     local internetStatus = function()
         if self.intcard ~= nil then
@@ -35,7 +25,7 @@ function internetLib.autodetect(self)
     end
 
     -- Assigns new internet card.
-    if not findIntcard(Intcards) then
+    if not self.intcard then
         for _, intcard in pairs(Intcards) do
             self.intcard = intcard
             print("Internet Card Found!")

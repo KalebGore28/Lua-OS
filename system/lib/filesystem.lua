@@ -22,10 +22,10 @@ local concat =
 function filesystemLib.autodetect(self)
     local Drives = filesystem.childs("/dev")
 
-    -- Checks if drive is already assigned.
-    local findDrive = function(drive)
-        for assigned_drive, _ in pairs(self.drives) do
-            if assigned_drive == drive then
+    -- Checks if assigned drive is still connected.
+    local findDrive = function(assigned_drive)
+        for i, found_drive in pairs(Drives) do
+            if found_drive == assigned_drive then
                 return true
             end
             return false
@@ -35,17 +35,8 @@ function filesystemLib.autodetect(self)
     -- Checks and removes invalid or removed drives.
     local driveStatus = function()
         for assigned_drive, _ in pairs(self.drives) do
-            local founddrive = false
-            for _, found_drive in pairs(Drives) do
-                if found_drive ~= "serial" then
-                    if assigned_drive == found_drive then
-                        founddrive = true
-                        break
-                    end
-                end
-            end
-            if not founddrive then
-                print(concat({"Drive: '",assigned_drive,"' has disconnected."}))
+            if not findDrive(assigned_drive) then
+                print(concat({"Drive: '",assigned_drive,"' was disconnected."}))
                 self.drives[assigned_drive] = nil
             end
         end
@@ -54,7 +45,7 @@ function filesystemLib.autodetect(self)
     -- Assigns new drives.
     for i, drive in pairs(filesystem.childs("/dev")) do
         if drive ~= "serial" then
-            if not findDrive(drive) then
+            if not self.drives[drive] then
                 self.drives[drive] = {path = concat({"/dev/",drive}), files = {}, perms = {}}
                 print(concat({"New drive connected: '",drive,"' Path: ", self.drives[drive].path}))
             end
