@@ -20,3 +20,6 @@ boot/._3_configure.lua
 boot/._5_threads.lua
 ._.vscode
 system/lib/._internet.lua
+boot/._7_shell.lua
+system/lib/._network.lua
+system/lib/._filesystem.lua

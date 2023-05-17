@@ -9,31 +9,40 @@ local running, getPCIDevices =
     coroutine.running(), computer.getPCIDevices
 -------------------
 
+--- Autodetects internet card.
+---@param self table
 function internetLib.autodetect(self)
     local Intcards = getPCIDevices(findClass("FINInternetCard"))
-    local Case = computer:getInstance()
-    local intcard_found = nil
-    for i, intcard in pairs(Intcards) do
-        if intcard == self.intcard then
-            intcard_found = true
-            break
-        else
-            intcard_found = false
+
+    -- Checks if internet card is already assigned.
+    local findIntcard = function(found_intcard)
+        for _, found_intcard in pairs(Intcards) do
+            if self.intcard == found_intcard then
+                return true
+            end
+            return false
         end
     end
-    if intcard_found == false then
-        for i, intcard in pairs(Intcards) do
+
+    -- Checks and removes invalid or removed internet card.
+    local internetStatus = function()
+        if self.intcard ~= nil then
+            if not pcall(function()local yo = self.intcard.hash end) then
+                print("Internet Card Was Removed!")
+                self.intcard = nil
+            end
+        end
+    end
+
+    -- Assigns new internet card.
+    if not findIntcard(Intcards) then
+        for _, intcard in pairs(Intcards) do
             self.intcard = intcard
             print("Internet Card Found!")
+            break
         end
     end
-    if self.intcard ~= nil then
-        local stat, err = pcall(function()local yo = self.intcard.hash end)
-        if stat == false then
-            print("Internet Card Has Been Removed!")
-            self.intcard = "nil"
-        end
-    end
+    internetStatus()
 end
 
 function internetLib.request(self,url,cmd,other)

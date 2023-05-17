@@ -14,22 +14,24 @@ local millis =
     computer.millis
 -------------------
 
-local msstart = millis()
-local msstop = millis()
-local msfps = millis()
-local msfps2 = millis()
-local fpscount = 0
-local highestms = 0
+--local msstart = millis()
+--local msstop = millis()
+--local msfps = millis()
+--local msfps2 = millis()
+--local fpscount = 0
+--local highestms = 0
 
 while true do
-    clockLib:update()
-    msstart = millis()
-    eventsLib:handleEvent(0)
-    local exitmgs = processLib:handleProcesses()
-    --filesystemLib:autodetect()
+    event.pull(0.05)
+    --clockLib:update()
+    --msstart = millis()
+    --eventsLib:handleEvent(0)
+    --local exitmgs = processLib:handleProcesses()
     --filesystemLib:autoclose()
     --local mstest = millis()
-    networkLib:connections()
+    filesystemLib:autodetect()
+    internetLib:autodetect()
+    networkLib:autodetect()
     --local ms = millis()-mstest
     --print(ms)
 
@@ -50,13 +52,13 @@ while true do
         --fpscount = 0
         --msfps2 = millis()
     --end
-    gpuLib:buffer_flush()
-    local ms = millis()-msstart
-    if ms > luaos._stats.highest_ms then
-        luaos._stats.highest_ms = ms
-        --print(ms)
-    end
-    luaos._stats.exec_ms = millis()-msstart
+    --gpuLib:buffer_flush()
+    --local ms = millis()-msstart
+    --if ms > luaos._stats.highest_ms then
+    --    luaos._stats.highest_ms = ms
+    --    --print(ms)
+    --end
+    --luaos._stats.exec_ms = millis()-msstart
     
     --for i, m in pairs(exitmgs) do
         --print("Process:",table.unpack(exitmgs[i]))

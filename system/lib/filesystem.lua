@@ -1,17 +1,7 @@
 local processLib = require("process")
 local jsonLib = require("json")
 local filesystemLib = {
-    _private = {},
-    _authorized = {},
-    _public = {
-        cache = {
-            filestring = "",
-        },
-        drives = {
-            current = {}, --["path"] = drive path. ["files"] = open files. ["perms"] = files that are protected
-            all = {},
-        },
-    },
+    drives = {}, --["path"] = drive path. ["files"] = open files. ["perms"] = files that are protected.
 }
 --notes
     --filesystemupdate #0 means a file has been created
@@ -27,30 +17,57 @@ local concat =
     table.concat
 -------------------
 
-function filesystemLib._private.autodetect(self)
-    local drives = {}
-    for i, drive in pairs(filesystem.childs("/dev")) do
-        drives[drive] = true
+--- Autodetects drives.
+---@param self table
+function filesystemLib.autodetect(self)
+    local Drives = filesystem.childs("/dev")
+
+    -- Checks if drive is already assigned.
+    local findDrive = function(drive)
+        for assigned_drive, _ in pairs(self.drives) do
+            if assigned_drive == drive then
+                return true
+            end
+            return false
+        end
     end
-    for drive, _ in pairs(drives) do
-        if drive ~= "serial" then
-            if self.drives.current[drive] == nil then
-                self:mount_drive(drive)
+
+    -- Checks and removes invalid or removed drives.
+    local driveStatus = function()
+        for assigned_drive, _ in pairs(self.drives) do
+            local founddrive = false
+            for _, found_drive in pairs(Drives) do
+                if found_drive ~= "serial" then
+                    if assigned_drive == found_drive then
+                        founddrive = true
+                        break
+                    end
+                end
+            end
+            if not founddrive then
+                print(concat({"Drive: '",assigned_drive,"' has disconnected."}))
+                self.drives[assigned_drive] = nil
             end
         end
     end
-    for drive, path in pairs(self.drives.current) do
-        if drives[drive] == nil then
-            self:unmount_drive(drive)
+
+    -- Assigns new drives.
+    for i, drive in pairs(filesystem.childs("/dev")) do
+        if drive ~= "serial" then
+            if not findDrive(drive) then
+                self.drives[drive] = {path = concat({"/dev/",drive}), files = {}, perms = {}}
+                print(concat({"New drive connected: '",drive,"' Path: ", self.drives[drive].path}))
+            end
         end
     end
+    driveStatus()
 end
 
-function filesystemLib._private.autoclose(self)
+function filesystemLib.autoclose(self)
     --auto removes no longer open files
 end
 
-function filesystemLib._private.mount_drive(self,drive)
+function filesystemLib.mount_drive(self,drive)
     if drive ~= root_uuid then
         if self.drives.all[drive] then
             self.drives.current[drive] = {path = self.drives.all[drive], files = {}, perms = {}}
@@ -78,7 +95,7 @@ function filesystemLib._private.mount_drive(self,drive)
     file:close()
 end
 
-function filesystemLib._private.unmount_drive(self,rm_drive)
+function filesystemLib.unmount_drive(self,rm_drive)
     for drive, dpath in pairs(self.drives.all) do
         if drive == rm_drive then
             self.drives.current[drive] = nil
@@ -87,7 +104,7 @@ function filesystemLib._private.unmount_drive(self,rm_drive)
     end
 end
 
-function filesystemLib._private.load_perms(self,drive)
+function filesystemLib.load_perms(self,drive)
     local file_text = self:read("/root/luaos/system/resources/fileperms.json")
     if file_text == "" then
         local file = self:open("/root/luaos/system/resources/fileperms.json","w")
@@ -99,7 +116,7 @@ function filesystemLib._private.load_perms(self,drive)
     if perm_table[drive] then
         self.drives.current[drive] = perm_table[drive]
     else
-        perm_table[drive] = {_private = {},_authorized = {},_public = {},}
+        perm_table[drive] = {}
         local jsontable = jsonLib.encode(perm_table)
         local file = self:open("/root/luaos/system/resources/fileperms.json","w")
         file:write(jsontable)
@@ -109,23 +126,23 @@ end
 
 --Code below this is not finished--
 
-function filesystemLib._private.initFileSystem()
+function filesystemLib.initFileSystem()
     
 end
 
-function filesystemLib._private.makeFileSystem()
+function filesystemLib.makeFileSystem()
     
 end
 
-function filesystemLib._private.removeFileSystem()
+function filesystemLib.removeFileSystem()
     
 end
 
-function filesystemLib._private.mount()
+function filesystemLib.mount()
     
 end
 
-function filesystemLib._public.read(self,path)
+function filesystemLib.read(self,path)
     local full_file = ""
     if filesystem.exists(path) ~= true then
         local file = filesystem.open(path,"w")
@@ -141,7 +158,7 @@ function filesystemLib._public.read(self,path)
     return full_file
 end
 
-function filesystemLib._public.open(self,path,mode)
+function filesystemLib.open(self,path,mode)
     if filesystem.exists(path) then
         local file = filesystem.open(path,mode)
         return file
@@ -153,7 +170,7 @@ function filesystemLib._public.open(self,path,mode)
     end
 end
 
-function filesystemLib._public.readline(self,filestream)
+function filesystemLib.readline(self,filestream)
     local filestring = self.cache.filestring
     while true do
         local filetext = filestream:read(100)
@@ -172,15 +189,15 @@ function filesystemLib._public.readline(self,filestream)
     end
 end
 
-function filesystemLib._public.close(self,file)
+function filesystemLib.close(self,file)
     
 end
 
-function filesystemLib._public.createDir(self,path)
+function filesystemLib.createDir(self,path)
 
 end
 
-function filesystemLib._public.remove(self,path)
+function filesystemLib.remove(self,path)
     if filesystem.isDir(path) then
         for i, name in pairs(filesystem.childs(path.."/")) do
             self:remove(path.."/"..name)
@@ -195,47 +212,47 @@ function filesystemLib._public.remove(self,path)
     end
 end
 
-function filesystemLib._public.move(self,frompath,topath)
+function filesystemLib.move(self,frompath,topath)
     
 end
 
-function filesystemLib._public.rename(self,path,name)
+function filesystemLib.rename(self,path,name)
     
 end
 
-function filesystemLib._public.childs(self,path)
+function filesystemLib.childs(self,path)
     
 end
 
-function filesystemLib._public.exists(self,path)
+function filesystemLib.exists(self,path)
     
 end
 
-function filesystemLib._public.doFile(self,path)
+function filesystemLib.doFile(self,path)
     
 end
 
-function filesystemLib._public.isFile(self,path)
+function filesystemLib.isFile(self,path)
     
 end
 
-function filesystemLib._public.isDir(self,path)
+function filesystemLib.isDir(self,path)
     
 end
 
-function filesystemLib._public.loadFile(self,path)
+function filesystemLib.loadFile(self,path)
     
 end
 
-function filesystemLib._public.path()
+function filesystemLib.path()
     
 end
 
-function filesystemLib._public.analyzePath(self,...)
+function filesystemLib.analyzePath(self,...)
     
 end
 
-function filesystemLib._public.isNode(self,...)
+function filesystemLib.isNode(self,...)
     
 end
 
