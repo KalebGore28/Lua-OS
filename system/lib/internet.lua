@@ -27,7 +27,7 @@ function internetLib.autodetect(self)
             print("Internet Card Found!")
         end
     end
-    if self.intcard ~= "nil" then
+    if self.intcard ~= nil then
         local stat, err = pcall(function()local yo = self.intcard.hash end)
         if stat == false then
             print("Internet Card Has Been Removed!")

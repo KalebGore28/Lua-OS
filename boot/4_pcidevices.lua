@@ -14,6 +14,13 @@ if tostring(match(tostring(Case.nick),"%d%d%d%d%d%d%d%d%d")) ~= tostring(Case.ha
 end
 listen(Case)
 
+print("Initalizing Intcard...")
+local internetLib = require("internet")
+internetLib:autodetect()
+if Intcard == nil then
+    print("NO INTERNET CARD INSTALLED!!")
+end
+
 print("Initalizing Drive(s)...")
 --local filesystemLib = require("filesystem")
 --local jsonLib = require("json")
@@ -24,12 +31,6 @@ print("Initalizing Drive(s)...")
 --end
 --filesystemLib:autodetect()
 
-print("Initalizing Intcard...")
-local internetLib = require("internet")
-internetLib:autodetect()
-if Intcard == nil then
-    print("NO INTERNET CARD INSTALLED!!")
-end
 
 print("Initializing Netcard(s)...")
 --local networkLib = require("network")
