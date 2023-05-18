@@ -20,6 +20,16 @@ function gpuLib.autodetect(self)
         return false
     end
 
+    -- Checks if screen is already assigned.
+    local findScreen = function(found_screen)
+        for assigned_gpu, gpu_table in pairs(self.gpus) do
+            if gpu_table.screen == found_screen then
+                return true
+            end
+        end
+        return false
+    end
+
     -- Checks and removes invalid or removed gpus.
     local gpuStatus = function()
         for gpu, gpu_table in pairs(self.gpus) do
@@ -31,8 +41,27 @@ function gpuLib.autodetect(self)
     end
 
     -- Assigns new gpus.
+    --Refactor to react to:
+    -- 1. Gpu connected with screen absent. --prints "WARNING! No screen found to bind to GPU"
+        -- Adds gpu but leaves screen as nil.
+    -- 2. Screen connected with gpu absent. --prints "WARNING! No GPU found to bind to screen"
+        -- Does not add anything, only prints warning message.
+    -- 3. Gpu connected with screen present. --prints "Binding screen to GPU"
+        -- Adds gpu and binds screen to it.
+    -- 4. Screen connected with gpu present. --prints "Binding GPU to screen"
+        -- Adds gpu and binds screen to it.
+    ------------------------------------------
+    -- 5. Screen disconnected with gpu present. --prints "WARNING! Screen disconnected from GPU!"
+        -- Changes gpu screen to nil.
+    -- 6. Gpu disconnected with screen present. --prints "WARNING! GPU disconnected from screen!"
+        -- Removes gpu.
+    -- 7. Gpu disconnected with screen absent. --prints "GPU disconnected!"
+        -- Removes gpu.
+    -- 8. Screen disconnected with gpu absent. --prints "Screen disconnected!"
+        -- Does nothing, only prints message.
+
     for i, found_gpu in pairs(GPUs) do
-        if findGPU(found_gpu) then
+        if not findGPU(found_gpu) then
             if not pcall(function()
                 --Clears GPU Screen.
                     local buffer = found_gpu:getBuffer()
@@ -51,7 +80,18 @@ function gpuLib.autodetect(self)
                 if self.gpus[found_gpu].screen then
                     print(concat({"GPU",i," is binded to ",tostring(self.gpus[found_gpu].screen)}))
                 else
-                    print(concat({"GPU",i," found!"}))
+                    local found_screen = false
+                    for i, screen in pairs(getPCIDevices(findClass("FINComputerScreen"))) do
+                        if not findScreen(screen) then
+                            self.gpus[found_gpu].screen = screen
+                            print(concat({"GPU",i," is binded to ",tostring(self.gpus[found_gpu].screen)}))
+                            found_screen = true
+                            break
+                        end
+                    end
+                    if not found_screen then
+                        print(concat({"WARNING! No screen found to bind to GPU",i,"!"}))
+                    end
                 end
             end) then
                 self.gpus[found_gpu] = nil
@@ -59,6 +99,18 @@ function gpuLib.autodetect(self)
         end
     end
     gpuStatus()
+
+
+    --for i, gpu in pairs(GPUs) do
+    --    if Screens[i] ~= nil then
+    --        print("GPU"..i.." found! Binding to "..tostring(Screens[i]))
+    --        gpu:bindscreen(Screens[i])
+    --        event.listen(gpu)
+    --    else
+    --        print("WARNING! No screen found to bind to GPU"..i.."!")
+    --        table.remove(GPUs)
+    --    end
+    --end
 end
 
 -- Needs refactoring.\/
