@@ -3,7 +3,7 @@ local isFile, doFile =
     filesystem.isFile, filesystem.doFile
 -----------------------
 
-require = {
+local require = {
     cached_lib = {},
     dir = "/root/Lua-OS/system/lib/",
 }
@@ -22,3 +22,9 @@ local meta = {
 }
 
 setmetatable(require, meta)
+
+-- Global tables
+_G.require = require
+_G.math = require("math")
+_G.table = require("table")
+_G.string = require("string")

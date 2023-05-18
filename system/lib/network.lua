@@ -66,6 +66,8 @@ function networkLib.autodetect(self)
     netcardStatus()
 end
 
+-- Needs refactoring.\/
+
 function networkLib.connections(self)
     --Manages network connections.
     for netcard, atable in pairs(self.netcards) do

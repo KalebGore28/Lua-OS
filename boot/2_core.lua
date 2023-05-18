@@ -1,4 +1,4 @@
-luaos = {
+local luaos = {
     _private = {
         _permissions = {},
         _envs = {},
@@ -27,3 +27,5 @@ luaos = {
         },
     },
 }
+
+_G.luaos = luaos

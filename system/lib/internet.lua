@@ -35,6 +35,8 @@ function internetLib.autodetect(self)
     internetStatus()
 end
 
+-- Needs refactoring.\/
+
 function internetLib.request(self,url,cmd,other)
     if not pcall(function()
         local req = self.intcard:request(url,cmd,other)

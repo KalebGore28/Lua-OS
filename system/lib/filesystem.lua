@@ -1,8 +1,7 @@
-local processLib = require("process")
-local jsonLib = require("json")
 local filesystemLib = {
-    drives = {}, --["path"] = drive path. ["files"] = open files. ["perms"] = files that are protected.
+    drives = {}
 }
+
 --notes
     --filesystemupdate #0 means a file has been created
     --filesystemupdate #1 means a file has been deleted
@@ -13,14 +12,15 @@ local filesystemLib = {
 --
 
 --local functions--
-local concat =
-    table.concat
+local concat, childs, mount, sub =
+    table.concat, filesystem.childs,
+    filesystem.mount, string.sub
 -------------------
 
 --- Autodetects drives.
 ---@param self table
 function filesystemLib.autodetect(self)
-    local Drives = filesystem.childs("/dev")
+    local Drives = childs("/dev")
 
     -- Checks if assigned drive is still connected.
     local findDrive = function(assigned_drive)
@@ -36,89 +36,60 @@ function filesystemLib.autodetect(self)
     local driveStatus = function()
         for assigned_drive, _ in pairs(self.drives) do
             if not findDrive(assigned_drive) then
-                print(concat({"Drive: '",assigned_drive,"' was disconnected."}))
-                self.drives[assigned_drive] = nil
+                self:unmount_drive(assigned_drive)
             end
         end
     end
 
     -- Assigns new drives.
-    for i, drive in pairs(filesystem.childs("/dev")) do
+    for i, drive in pairs(childs("/dev")) do
         if drive ~= "serial" then
             if not self.drives[drive] then
-                self.drives[drive] = {path = concat({"/dev/",drive}), files = {}, perms = {}}
-                print(concat({"New drive connected: '",drive,"' Path: ", self.drives[drive].path}))
+                self:mount_drive(drive)
             end
         end
     end
     driveStatus()
 end
 
-function filesystemLib.autoclose(self)
-    --auto removes no longer open files
-end
-
-function filesystemLib.mount_drive(self,drive)
+--- Mounts a drive.
+---@param self table
+---@param drive string
+function filesystemLib.mount_drive(self, drive)
     if drive ~= root_uuid then
-        if self.drives.all[drive] then
-            self.drives.current[drive] = {path = self.drives.all[drive], files = {}, perms = {}}
-            print(concat({"Drive connected: '",drive,"' Path: ",self.drives.all[drive]}))
-            self:load_perms(drive)
-            return
-        else
-            local count = 0
-            for i, m in pairs(self.drives.all) do count = count + 1 end
-            if count == 0 then count = 1 end
-            self.drives.all[drive] = concat({"/drive",count})
-            self.drives.current[drive] = {path = concat({"/drive",count}), files = {}, perms = {}}
-            print(concat({"New drive connected: '",drive,"' Path: ",self.drives.all[drive]}))
-        end
-        filesystem.mount(concat({"/dev/",drive}), self.drives.current[drive].path)
+        local UniqueID = sub(drive,1,5)
+        self.drives[drive] = {path = concat({"/",UniqueID}), files = {}, perms = {}}
+        print(concat({"Drive connected: '",drive,"' Path: ", self.drives[drive].path}))
+        mount(concat({"/dev/",drive}), self.drives.current[drive].path)
     else
-        self.drives.all[drive] = "/root"
-        self.drives.current[drive] = {path = "/root", files = {}, perms = {}}
+        self.drives[drive] = {path = "/root", files = {}, perms = {}}
         print(concat({"Root Drive: '",drive,"' Path: /root"}))
     end
-    self:load_perms(drive)
-    local jsontable = jsonLib.encode(self.drives.all)
-    local file = self:open("/root/luaos/system/resources/drives.json","w")
-    file:write(jsontable)
-    file:close()
+
 end
 
+--- Unmounts a drive.
+---@param self table
+---@param rm_drive string
 function filesystemLib.unmount_drive(self,rm_drive)
-    for drive, dpath in pairs(self.drives.all) do
+    for drive, _ in pairs(self.drives) do
         if drive == rm_drive then
             self.drives.current[drive] = nil
-            print(concat({"Drive: '",drive,"' has disconnected."}))
+            print(concat({"Drive: '",drive,"' was disconnected."}))
         end
     end
 end
 
-function filesystemLib.load_perms(self,drive)
-    local file_text = self:read("/root/luaos/system/resources/fileperms.json")
-    if file_text == "" then
-        local file = self:open("/root/luaos/system/resources/fileperms.json","w")
-        file:write("{}")
-        file:close()
-        file_text = self:read("/root/luaos/system/resources/fileperms.json")
-    end
-    local perm_table = jsonLib.decode(file_text)
-    if perm_table[drive] then
-        self.drives.current[drive] = perm_table[drive]
-    else
-        perm_table[drive] = {}
-        local jsontable = jsonLib.encode(perm_table)
-        local file = self:open("/root/luaos/system/resources/fileperms.json","w")
-        file:write(jsontable)
-        file:close()
-    end
+-- Needs refactoring. \/
+
+function filesystemLib.autoclose(self)
+    --auto removes no longer open files
 end
 
 --Code below this is not finished--
 
 function filesystemLib.initFileSystem()
-    
+
 end
 
 function filesystemLib.makeFileSystem()

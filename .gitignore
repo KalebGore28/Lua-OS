@@ -23,3 +23,5 @@ system/lib/._internet.lua
 boot/._7_shell.lua
 system/lib/._network.lua
 system/lib/._filesystem.lua
+.vscode/settings.json
+._.gitignore
