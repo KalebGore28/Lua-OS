@@ -60,7 +60,7 @@ function filesystemLib.mount_drive(self, drive)
         local UniqueID = sub(drive,1,5)
         self.drives[drive] = {path = concat({"/",UniqueID}), files = {}, perms = {}}
         print(concat({"Drive connected: '",drive,"' Path: ", self.drives[drive].path}))
-        mount(concat({"/dev/",drive}), self.drives.current[drive].path)
+        mount(concat({"/dev/",drive}), self.drives[drive].path)
     else
         self.drives[drive] = {path = "/root", files = {}, perms = {}}
         print(concat({"Root Drive: '",drive,"' Path: /root"}))
@@ -74,7 +74,7 @@ end
 function filesystemLib.unmount_drive(self,rm_drive)
     for drive, _ in pairs(self.drives) do
         if drive == rm_drive then
-            self.drives.current[drive] = nil
+            self.drives[drive] = nil
             print(concat({"Drive: '",drive,"' was disconnected."}))
         end
     end
