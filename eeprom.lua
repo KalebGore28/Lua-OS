@@ -14,7 +14,7 @@ end
 if root_uuid == nil then
     computer.panic("No boot disk specified!")
 end
---- Mounts the root filesystem. ------------
+--- Mounts the root filesystem -------------
 filesystem.mount("/dev"..root_uuid, "/root")
 filesystem.doFile("/root/Lua-OS/boot/run.lua")
 --------------------------------------------
