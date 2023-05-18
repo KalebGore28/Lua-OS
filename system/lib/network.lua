@@ -55,7 +55,7 @@ function networkLib.autodetect(self)
             if not pcall(function()
                 Netcard:closeAll()
                 listen(Netcard)
-                self.netcards[Netcard] = {nick = Netcard.nick,count = i,sockets = {}}
+                self.netcards[Netcard] = { nick = Netcard.nick, count = i, sockets = {} }
                 print(concat({"Network Card ",i," found!"}))
                 renameNetcards()
             end) then

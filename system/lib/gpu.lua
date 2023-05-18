@@ -9,46 +9,59 @@ local insert, remove, concat, getPCIDevices, listen =
 
 function gpuLib.autodetect(self)
     local GPUs = getPCIDevices(findClass("FINComputerGPU"))
-    for i, gpu in pairs(GPUs) do
-        local gpu_found = false
-        for cgpu, atable in pairs(self.gpus) do
-            if cgpu == gpu then
-                gpu_found = true
-                break
+
+    -- Checks if gpu is already assigned.
+    local findGPU = function(found_gpu)
+        for assigned_gpu, _ in pairs(self.gpus) do
+            if assigned_gpu == found_gpu then
+                return true
             end
         end
-        if gpu_found == false then
-            if not pcall(function()
-                --Clears GPU Screen.
-                    local buffer = gpu:getBuffer()
-                    local w,h = gpu:getSize()
-                    buffer:fill(0,0,w,h,"",{0,0,0,0},{0,0,0,0})
-                    gpu:setBuffer(buffer)
-                --Listens to gpu events.
-                    listen(gpu)
-                --Stores a new table.
-                self.gpus[gpu] = {
-                    screen = gpu:getScreen(),
-                    count = i,
-                    currlessor = 0,
-                    lessors = {},
-                }
-                if self.gpus[gpu].screen then
-                    print(concat({"GPU",i," is binded to ",tostring(self.gpus[gpu].screen)}))
-                else
-                    print(concat({"GPU",i," found!"}))
-                end
-            end) then
+        return false
+    end
+
+    -- Checks and removes invalid or removed gpus.
+    local gpuStatus = function()
+        for gpu, gpu_table in pairs(self.gpus) do
+            if not pcall(function()local yo = gpu:getScreen() end) then
+                print(concat({"GPU ",gpu_table.count," disconnected!"}))
                 self.gpus[gpu] = nil
             end
         end
     end
+
+    -- Assigns new gpus.
+    for i, found_gpu in pairs(GPUs) do
+        if findGPU(found_gpu) then
+            if not pcall(function()
+                --Clears GPU Screen.
+                    local buffer = found_gpu:getBuffer()
+                    local w,h = found_gpu:getSize()
+                    buffer:fill(0,0,w,h,"",{0,0,0,0},{0,0,0,0})
+                    found_gpu:setBuffer(buffer)
+                --Listens to gpu events.
+                    listen(found_gpu)
+                --Stores a new table.
+                self.gpus[found_gpu] = {
+                    screen = found_gpu:getScreen(),
+                    count = i,
+                    currlessor = 0,
+                    lessors = {},
+                }
+                if self.gpus[found_gpu].screen then
+                    print(concat({"GPU",i," is binded to ",tostring(self.gpus[found_gpu].screen)}))
+                else
+                    print(concat({"GPU",i," found!"}))
+                end
+            end) then
+                self.gpus[found_gpu] = nil
+            end
+        end
+    end
+    gpuStatus()
 end
 
-
-
-
-
+-- Needs refactoring.\/
 
 function gpuLib.buffer_flush(self)
     for gpu, gpu_table in pairs(self.gpus) do
@@ -97,9 +110,6 @@ function gpuLib.gpuEvent(self,estring,gpu,var1,var2,var3)
         end
     end
 end
-
-
-
 
 --Authorized calling functions
 function gpuLib.add_lessor(self)
