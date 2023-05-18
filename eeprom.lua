@@ -1,18 +1,20 @@
---Lua Os Bootloader
+--- Lua Os Bootloader ----------------------
 computer.beep(5.0)
 print("Starting Lua OS...")
 event.ignoreAll()
 event.clear()
---------------------------------------------
+--- Validates filesystem -------------------
 if filesystem.initFileSystem("/dev") == false then
     computer.panic("Can not initialize /dev")
 end
+--- Finds the root uuid on first boot ------
 for _, drive in pairs(filesystem.childs("/dev")) do
     if drive ~= "serial" then root_uuid = drive end
 end
 if root_uuid == nil then
     computer.panic("No boot disk specified!")
 end
+--- Mounts the root filesystem. ------------
 filesystem.mount("/dev"..root_uuid, "/root")
-local colorLib = filesystem.doFile("/root/Lua-OS/boot/run.lua")
+filesystem.doFile("/root/Lua-OS/boot/run.lua")
 --------------------------------------------

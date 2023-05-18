@@ -1,8 +1,3 @@
---- Local Functions ---
-local isFile, doFile = 
-    filesystem.isFile, filesystem.doFile
------------------------
-
 local require = {
     cached_lib = {},
     dir = "/root/Lua-OS/system/lib/",
@@ -11,9 +6,9 @@ local require = {
 local meta = {
     __call = function(self, name)
         local path = rawget(self, "dir")..name..".lua"
-        if isFile(path) then
+        if filesystem.isFile(path) then
             if not rawget(self.cached_lib, name) then
-                rawset(self.cached_lib, name, doFile(path))
+                rawset(self.cached_lib, name, filesystem.doFile(path))
             end
             return rawget(self.cached_lib, name)
         end

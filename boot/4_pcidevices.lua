@@ -1,18 +1,13 @@
---local functions--
-local insert, remove, concat, listen, match, len, childs, mount =
-    table.insert, table.remove, table.concat, event.listen, string.match,
-    string.len, filesystem.childs, filesystem.mount
--------------------
 local Intcard = computer.getPCIDevices(findClass("FINInternetCard"))[1]
 local Netcards = computer.getPCIDevices(findClass("NetworkCard"))
 local GPUs = computer.getPCIDevices(findClass("FINComputerGPU"))
 local Screens = computer.getPCIDevices(findClass("FINComputerScreen"))
 local Case = computer:getInstance()
 
-if tostring(match(tostring(Case.nick),"%d%d%d%d%d%d%d%d%d")) ~= tostring(Case.hash) then
-    Case.nick = concat({"Lua_PC: ",Case.hash})
+if tostring(string.match(tostring(Case.nick),"%d%d%d%d%d%d%d%d%d")) ~= tostring(Case.hash) then
+    Case.nick = table.concat({"Lua_PC: ",Case.hash})
 end
-listen(Case)
+event.listen(Case)
 
 -- Initializes internet card.
 local internetLib = require("internet")
@@ -32,7 +27,8 @@ end
 local filesystemLib = require("filesystem")
 filesystemLib:autodetect()
 
-print("Initializing GPU(s)...")
+-- Initializes GPUs.
+local gpuLib = require("gpu")
 for i, gpu in pairs(GPUs) do
     if Screens[i] ~= nil then
         print("GPU"..i.." found! Binding to "..tostring(Screens[i]))

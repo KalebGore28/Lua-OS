@@ -1,37 +1,22 @@
 local filesystemLib = require("filesystem")
 local internetLib = require("internet")
-local processLib = require("process")
 local networkLib = require("network")
-local eventsLib = require("events")
-local clockLib = require("clock")
 local gpuLib = require("gpu")
---clockLib:timeupdate("America/Chicago")
-
---local gpuLib = require("gpu")
-
---local functions--
-local millis =
-    computer.millis
--------------------
-
---local msstart = millis()
---local msstop = millis()
---local msfps = millis()
---local msfps2 = millis()
---local fpscount = 0
---local highestms = 0
 
 while true do
     event.pull(0.05)
+    filesystemLib:autodetect()
+    internetLib:autodetect()
+    networkLib:autodetect()
+    gpuLib:autodetect()
+
+
     --clockLib:update()
     --msstart = millis()
     --eventsLib:handleEvent(0)
     --local exitmgs = processLib:handleProcesses()
     --filesystemLib:autoclose()
     --local mstest = millis()
-    filesystemLib:autodetect()
-    internetLib:autodetect()
-    networkLib:autodetect()
     --local ms = millis()-mstest
     --print(ms)
 

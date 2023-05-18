@@ -6,7 +6,7 @@ local luaos = {
     _authorized = {
         _settings = {
             startup_apps = {},
-            fps_limit = 100,
+            fps_limit = 20,
             timezone = nil,
             time_24hour = false,
         },
