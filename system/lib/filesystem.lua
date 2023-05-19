@@ -42,10 +42,10 @@ function filesystemLib.autodetect(self)
     end
 
     -- Assigns new drives.
-    for i, drive in pairs(childs("/dev")) do
-        if drive ~= "serial" then
-            if not self.drives[drive] then
-                self:mount_drive(drive)
+    for i, found_drive in pairs(Drives) do
+        if found_drive ~= "serial" then
+            if not self.drives[found_drive] then
+                self:mount_drive(found_drive)
             end
         end
     end
