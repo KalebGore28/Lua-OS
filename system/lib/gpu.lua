@@ -119,7 +119,7 @@ function gpuLib.autodetect(self)
             self.gpus[gpu] = nil
         end
     end
-    gpuStatus()
+    --gpuStatus()
 end
 
 -- Needs refactoring.\/
