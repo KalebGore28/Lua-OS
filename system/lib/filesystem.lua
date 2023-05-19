@@ -71,13 +71,13 @@ end
 --- Unmounts a drive.
 ---@param self table
 ---@param rm_drive string
-function filesystemLib.unmount_drive(self,rm_drive)
+function filesystemLib.unmount_drive(self, rm_drive)
     for drive, _ in pairs(self.drives) do
         if rm_drive == root_uuid then
             error("ERROR! ROOT DRIVE CANNOT BE UNMOUNTED WHILE ON!")
         elseif drive == rm_drive then
             self.drives[drive] = nil
-            print(concat({"Drive: '",drive,"' was disconnected."}))
+            print(concat({"Drive: '", drive, "' was disconnected."}))
         end
     end
 end
