@@ -11,11 +11,11 @@ local filesystemLib = {
     --filesystemupdate #5 means a drive has been disconnected
 --
 
---local functions--
+-- Local Functions --
 local concat, childs, mount, sub =
     table.concat, filesystem.childs,
     filesystem.mount, string.sub
--------------------
+---------------------
 
 --- Autodetects drives.
 ---@param self table
@@ -73,7 +73,9 @@ end
 ---@param rm_drive string
 function filesystemLib.unmount_drive(self,rm_drive)
     for drive, _ in pairs(self.drives) do
-        if drive == rm_drive then
+        if rm_drive == root_uuid then
+            error("ERROR! ROOT DRIVE CANNOT BE UNMOUNTED WHILE ON!")
+        elseif drive == rm_drive then
             self.drives[drive] = nil
             print(concat({"Drive: '",drive,"' was disconnected."}))
         end

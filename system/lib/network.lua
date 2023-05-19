@@ -7,11 +7,11 @@ local networkLib = {
     max_connections = 10,
 }
 
---local functions--
-local concat, unpack, running, millis, listen, match, len, upper, getPCIDevices =
-    table.concat, table.unpack, coroutine.running, computer.millis, 
-    event.listen, string.match, string.len, string.upper, computer.getPCIDevices
--------------------
+-- Local Functions --
+local concat, listen, getPCIDevices =
+    table.concat, event.listen,
+    computer.getPCIDevices
+---------------------
 
 --- Autodetects network cards.
 ---@param self table
@@ -21,10 +21,13 @@ function networkLib.autodetect(self)
 
     -- Renames all network cards.
     local renameNetcards = function()
-        for i, Netcard in pairs(Netcards) do
+        local count = 1
+        for assigned_netcard, net_table in pairs(self.netcards) do
             pcall(function()
-                Netcard.nick = concat({"Netcard",i,": ",Case.hash})
+                assigned_netcard.nick = concat({"Netcard", count, ": ", Case.hash})
+                net_table.count = count
             end)
+            count = count + 1
         end
     end
 
@@ -38,14 +41,21 @@ function networkLib.autodetect(self)
         return false
     end
 
-    -- Checks and removes invalid or removed netcards.
-    local netcardStatus = function()
-        for netcard, nettable in pairs(self.netcards) do
-            if not pcall(function()local yo = netcard.nick end) then
-                print(concat({"Netcard ",nettable.count," disconnected!"}))
-                self.netcards[netcard] = nil
-                renameNetcards()
+    -- Checks if netcard is still connected.
+    local findNetcardConnected = function(assigned_netcard)
+        for _, found_netcard in pairs(Netcards) do
+            if found_netcard == assigned_netcard then
+                return true
             end
+        end
+        return false
+    end
+
+    -- Checks and removes invalid or removed netcards.
+    for assigned_netcard, net_table in pairs(self.netcards) do
+        if not findNetcardConnected(assigned_netcard) then
+            self.netcards[assigned_netcard] = nil
+            print(concat({"Network Card ",net_table.count," removed!"}))
         end
     end
 
@@ -55,15 +65,15 @@ function networkLib.autodetect(self)
             if not pcall(function()
                 Netcard:closeAll()
                 listen(Netcard)
-                self.netcards[Netcard] = { nick = Netcard.nick, count = i, sockets = {} }
-                print(concat({"Network Card ",i," found!"}))
+                self.netcards[Netcard] = {nick = Netcard.nick, count = i, sockets = {}}
+                print(concat({"Network Card ", i, " found!"}))
                 renameNetcards()
             end) then
                 self.netcards[Netcard] = nil
             end
         end
     end
-    netcardStatus()
+
 end
 
 -- Needs refactoring.\/

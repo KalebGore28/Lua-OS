@@ -2,11 +2,13 @@ local gpuLib = {
     gpus = {},
 }
 
---local functions--
-local insert, remove, concat, getPCIDevices, listen =
-    table.insert, table.remove, table.concat, computer.getPCIDevices, event.listen
--------------------
+-- Local Functions --
+local concat, getPCIDevices =
+    table.concat, computer.getPCIDevices
+---------------------
 
+--- Autodetects GPUs.
+---@param self table
 function gpuLib.autodetect(self)
     local GPUs = getPCIDevices(findClass("FINComputerGPU"))
     local Screens = getPCIDevices(findClass("FINComputerScreen"))
@@ -23,7 +25,7 @@ function gpuLib.autodetect(self)
 
     -- Checks if gpu is still connected.
     local findGPUConnected = function(assigned_gpu)
-        for i, found_gpu in pairs(GPUs) do
+        for _, found_gpu in pairs(GPUs) do
             if found_gpu == assigned_gpu then
                 return true
             end
@@ -33,7 +35,7 @@ function gpuLib.autodetect(self)
 
     -- Checks if screen is already assigned.
     local findScreen = function(found_screen)
-        for assigned_gpu, gpu_table in pairs(self.gpus) do
+        for _, gpu_table in pairs(self.gpus) do
             if gpu_table.screen == found_screen then
                 return true
             end
@@ -43,7 +45,7 @@ function gpuLib.autodetect(self)
 
     -- Checks if screen is still connected.
     local findScreenConnected = function(assigned_screen)
-        for i, found_screen in pairs(Screens) do
+        for _, found_screen in pairs(Screens) do
             if found_screen == assigned_screen then
                 return true
             end
@@ -51,18 +53,8 @@ function gpuLib.autodetect(self)
         return false
     end
 
-    -- Checks and removes invalid or removed gpus.
-    --local gpuStatus = function()
-    --    for gpu, gpu_table in pairs(self.gpus) do
-    --        if not pcall(function()local yo = gpu:getScreen() end) then
-    --            print(concat({"GPU ",gpu_table.count," disconnected!"}))
-    --            self.gpus[gpu] = nil
-    --        end
-    --    end
-    --end
-
     -- Assigns new gpus.
-    --Refactor to react to:
+    -- Refactor to react to:
     -- 1. Gpu connected with screen present. --prints "Binding screen to GPU#"
         -- Adds gpu and binds screen to it.
     -- 2. Screen connected with gpu present. --prints "Binding GPU# to screen"
@@ -72,8 +64,7 @@ function gpuLib.autodetect(self)
         -- Changes gpu screen to nil.
     -- 4. Gpu disconnected with screen present. --prints "GPU# disconnected!"
         -- Removes gpu.
-
-
+    ------------------------------------------
     -- Assigns new gpus and existing screens. (1)
     for i, found_gpu in pairs(GPUs) do
         -- If gpu is not assigned.

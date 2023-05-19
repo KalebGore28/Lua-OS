@@ -4,10 +4,10 @@ local internetLib = {
     intcard = nil,
 }
 
---local functions--
+-- Local Functions --
 local running, getPCIDevices =
     coroutine.running(), computer.getPCIDevices
--------------------
+---------------------
 
 --- Autodetects internet card.
 ---@param self table
