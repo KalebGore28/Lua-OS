@@ -18,8 +18,13 @@ local meta = {
 
 setmetatable(require, meta)
 
--- Global tables
+-- Global modules
 _G.require = require
 _G.math = require("math")
 _G.table = require("table")
 _G.string = require("string")
+
+-- Global tables
+_G.os = {
+    clock = function() return computer.millis()/1000 end,
+}

@@ -1,7 +1,3 @@
-local Intcard = computer.getPCIDevices(findClass("FINInternetCard"))[1]
-local Netcards = computer.getPCIDevices(findClass("NetworkCard"))
-local GPUs = computer.getPCIDevices(findClass("FINComputerGPU"))
-local Screens = computer.getPCIDevices(findClass("FINComputerScreen"))
 local Case = computer:getInstance()
 
 if tostring(string.match(tostring(Case.nick),"%d%d%d%d%d%d%d%d%d")) ~= tostring(Case.hash) then
