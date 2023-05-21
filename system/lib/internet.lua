@@ -1,12 +1,38 @@
-local filesystemLib = require("filesystem")
-local processLib = require("process")
 local internetLib = {
-    intcard = nil,
+    intcards = {},
 }
 
 -- Local Functions --
-local running, getPCIDevices =
-    coroutine.running(), computer.getPCIDevices
+local getPCIDevices, concat =
+    computer.getPCIDevices, table.concat
+---------------------
+    -- Renames all internet cards.
+    local renameIntcards = function(self)
+        local count = 1
+        for _, intcard_table in pairs(self.intcards) do
+            intcard_table.count = count
+        end
+    end
+
+    -- Checks if internet card is already assigned.
+    local findIntcard = function(self, found_intcard)
+        for assigned_intcard, _ in pairs(self.intcards) do
+            if assigned_intcard == found_intcard then
+                return true
+            end
+        end
+        return false
+    end
+
+    -- Checks if internet card is still connected.
+    local findIntcardConnected = function(Intcards, assigned_intcard)
+        for _, found_intcard in pairs(Intcards) do
+            if found_intcard == assigned_intcard then
+                return true
+            end
+        end
+        return false
+    end
 ---------------------
 
 --- Autodetects internet card.
@@ -14,54 +40,40 @@ local running, getPCIDevices =
 function internetLib.autodetect(self)
     local Intcards = getPCIDevices(findClass("FINInternetCard"))
 
-    -- Checks and removes invalid or removed internet card.
-    local internetStatus = function()
-        if self.intcard ~= nil then
-            if not pcall(function()local yo = self.intcard.hash end) then
-                print("Internet Card Was Removed!")
-                self.intcard = nil
-            end
+    -- Checks and removes invalid or removed internet cards.
+    for assigned_intcard, intcard_table in pairs(self.intcards) do
+        if not findIntcardConnected(Intcards, assigned_intcard) then
+            self.intcards[assigned_intcard] = nil
+            print(concat({"Internet Card ", intcard_table.count, " was removed!"}))
         end
     end
 
-    -- Assigns new internet card.
-    if not self.intcard then
-        for _, intcard in pairs(Intcards) do
-            self.intcard = intcard
-            print("Internet Card Found!")
-            break
+    -- Assigns new internet cards.
+    for i, Intcard in pairs(Intcards) do
+        if not findIntcard(self, Intcard) then
+            self.intcards[Intcard] = {
+                count = i,
+            }
+            print(concat({"Internet Card ", i, " found!"}))
+            renameIntcards(self)
         end
     end
-    internetStatus()
+
 end
 
--- Needs refactoring.\/
-
-function internetLib.request(self,url,cmd,other)
-    if not pcall(function()
+--- Requests a url.
+---@param self table
+---@param url string
+---@param cmd string
+---@param other string
+---@return boolean, string
+function internetLib.request(self, url, cmd, other)
+    local stat, data = pcall(function()
         local req = self.intcard:request(url,cmd,other)
         local _, data = req:await()
         return data
-    end) then
-        local cp = processLib:running()
-        local tid = running()
-        processLib:processEvent(cp.pid,tid,"InternetEvent","removed")
-        return false
-    end
-end
-
-function internetLib.download(self,url,destination)
-    local data = self:request(url,"GET","")
-    if data == false then return false end
-    local file = filesystemLib:open(destination,"w")
-    if type(data) == "table" then
-        for _, items in pairs(data) do
-            file:write(tostring(items),"\n")
-        end
-    else
-        file:write(data)
-    end
-    file:close()
+    end)
+    return stat, data
 end
 
 return internetLib

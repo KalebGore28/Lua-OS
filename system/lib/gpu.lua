@@ -6,15 +6,8 @@ local gpuLib = {
 local concat, getPCIDevices =
     table.concat, computer.getPCIDevices
 ---------------------
-
---- Autodetects GPUs.
----@param self table
-function gpuLib.autodetect(self)
-    local GPUs = getPCIDevices(findClass("FINComputerGPU"))
-    local Screens = getPCIDevices(findClass("FINComputerScreen"))
-
     -- Checks if gpu is already assigned.
-    local findGPU = function(found_gpu)
+    local findGPU = function(self, found_gpu)
         for assigned_gpu, _ in pairs(self.gpus) do
             if assigned_gpu == found_gpu then
                 return true
@@ -24,7 +17,7 @@ function gpuLib.autodetect(self)
     end
 
     -- Checks if gpu is still connected.
-    local findGPUConnected = function(assigned_gpu)
+    local findGPUConnected = function(GPUs, assigned_gpu)
         for _, found_gpu in pairs(GPUs) do
             if found_gpu == assigned_gpu then
                 return true
@@ -34,7 +27,7 @@ function gpuLib.autodetect(self)
     end
 
     -- Checks if screen is already assigned.
-    local findScreen = function(found_screen)
+    local findScreen = function(self, found_screen)
         for _, gpu_table in pairs(self.gpus) do
             if gpu_table.screen == found_screen then
                 return true
@@ -44,7 +37,7 @@ function gpuLib.autodetect(self)
     end
 
     -- Checks if screen is still connected.
-    local findScreenConnected = function(assigned_screen)
+    local findScreenConnected = function(Screens, assigned_screen)
         for _, found_screen in pairs(Screens) do
             if found_screen == assigned_screen then
                 return true
@@ -52,6 +45,14 @@ function gpuLib.autodetect(self)
         end
         return false
     end
+---------------------
+
+
+--- Autodetects GPUs.
+---@param self table
+function gpuLib.autodetect(self)
+    local GPUs = getPCIDevices(findClass("FINComputerGPU"))
+    local Screens = getPCIDevices(findClass("FINComputerScreen"))
 
     -- Assigns new gpus.
     -- Refactor to react to:
@@ -66,12 +67,12 @@ function gpuLib.autodetect(self)
         -- Removes gpu.
     ------------------------------------------
     -- Assigns new gpus and existing screens. (1)
-    for i, found_gpu in pairs(GPUs) do
+    for _, found_gpu in pairs(GPUs) do
         -- If gpu is not assigned.
-        if not findGPU(found_gpu) then
+        if not findGPU(self, found_gpu) then
             for i, found_screen in pairs(Screens) do
                 -- If screen is not assigned.
-                if not findScreen(found_screen) then
+                if not findScreen(self, found_screen) then
                     self.gpus[found_gpu] = { count = i, screen = found_screen, lessors = {}, currlessor = 0 }
                     print(concat({"Binding ", tostring(found_screen), " to GPU",i}))
                     break
@@ -81,8 +82,8 @@ function gpuLib.autodetect(self)
     end
 
     -- Assigns new screens to existing gpus. (2)
-    for i, found_screen in pairs(Screens) do
-        if not findScreen(found_screen) then
+    for _, found_screen in pairs(Screens) do
+        if not findScreen(self, found_screen) then
             for gpu, gpu_table in pairs(self.gpus) do
                 if not gpu_table.screen then
                     gpu_table.screen = found_screen
@@ -94,9 +95,9 @@ function gpuLib.autodetect(self)
     end
 
     -- Removes screens from existing gpus. (3)
-    for gpu, gpu_table in pairs(self.gpus) do
+    for _, gpu_table in pairs(self.gpus) do
         if gpu_table.screen then
-            if not findScreenConnected(gpu_table.screen) then
+            if not findScreenConnected(Screens, gpu_table.screen) then
                 print(concat({"WARNING! Screen disconnected from GPU",gpu_table.count,"!"}))
                 gpu_table.screen = nil
             end
@@ -105,7 +106,7 @@ function gpuLib.autodetect(self)
 
     -- Checks and removes invalid or removed gpus. (4)
     for gpu, gpu_table in pairs(self.gpus) do
-        if not findGPUConnected(gpu) then
+        if not findGPUConnected(GPUs, gpu) then
             print(concat({"WARNING! GPU",gpu_table.count," disconnected from ", tostring(gpu_table.screen), "!" }))
             self.gpus[gpu] = nil
         end

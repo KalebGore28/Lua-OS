@@ -7,10 +7,15 @@ local gpuLib = require("gpu")
 local processLib = require("process")
 local processes = {}
 
+local mstart = computer.millis()
+local mstop = 0
 while true do
-    timeLib.delay(0.05)
+    print(mstop - mstart)
+    mstart = computer.millis()
+    timeLib.delay(0.005)
     filesystemLib:autodetect()
     internetLib:autodetect()
     networkLib:autodetect()
     gpuLib:autodetect()
+    mstop = computer.millis()
 end

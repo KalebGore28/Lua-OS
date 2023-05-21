@@ -16,40 +16,47 @@ local concat, childs, mount, sub =
     table.concat, filesystem.childs,
     filesystem.mount, string.sub
 ---------------------
+    -- Checks if drive is still connected.
+    local findDrive = function(self, found_drive)
+        for assigned_drive, _ in pairs(self.drives) do
+            if assigned_drive == found_drive then
+                return true
+            end
+        end
+        return false
+    end
+
+    -- Checks and removes invalid or removed drives.
+    local findDriveConnected = function(Drives, assigned_drive)
+        for _, found_drive in pairs(Drives) do
+            if found_drive == assigned_drive then
+                return true
+            end
+        end
+        return false
+    end
+---------------------
 
 --- Autodetects drives.
 ---@param self table
 function filesystemLib.autodetect(self)
     local Drives = childs("/dev")
 
-    -- Checks if assigned drive is still connected.
-    local findDrive = function(assigned_drive)
-        for i, found_drive in pairs(Drives) do
-            if found_drive == assigned_drive then
-                return true
-            end
-            return false
-        end
-    end
-
-    -- Checks and removes invalid or removed drives.
-    local driveStatus = function()
-        for assigned_drive, _ in pairs(self.drives) do
-            if not findDrive(assigned_drive) then
-                self:unmount_drive(assigned_drive)
-            end
-        end
-    end
-
     -- Assigns new drives.
     for i, found_drive in pairs(Drives) do
         if found_drive ~= "serial" then
-            if not self.drives[found_drive] then
+            if not findDrive(self, found_drive) then
                 self:mount_drive(found_drive)
             end
         end
     end
-    driveStatus()
+
+    -- Checks and removes invalid or removed drives.
+    for assigned_drive, _ in pairs(self.drives) do
+        if not findDriveConnected(Drives, assigned_drive) then
+            self:unmount_drive(assigned_drive)
+        end
+    end
 end
 
 --- Mounts a drive.

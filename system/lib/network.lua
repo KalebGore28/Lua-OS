@@ -12,27 +12,20 @@ local concat, listen, getPCIDevices =
     table.concat, event.listen,
     computer.getPCIDevices
 ---------------------
-
---- Autodetects network cards.
----@param self table
-function networkLib.autodetect(self)
-    local Netcards = getPCIDevices(findClass("NetworkCard"))
-    local Case = computer:getInstance()
-
     -- Renames all network cards.
-    local renameNetcards = function()
+    local renameNetcards = function(self, Case)
         local count = 1
-        for assigned_netcard, net_table in pairs(self.netcards) do
+        for assigned_netcard, netcard_table in pairs(self.netcards) do
             pcall(function()
                 assigned_netcard.nick = concat({"Netcard", count, ": ", Case.hash})
-                net_table.count = count
+                netcard_table.count = count
             end)
             count = count + 1
         end
     end
 
     -- Checks if netcard is already assigned.
-    local findNetcard = function(found_netcard)
+    local findNetcard = function(self, found_netcard)
         for assigned_netcard, _ in pairs(self.netcards) do
             if assigned_netcard == found_netcard then
                 return true
@@ -42,7 +35,7 @@ function networkLib.autodetect(self)
     end
 
     -- Checks if netcard is still connected.
-    local findNetcardConnected = function(assigned_netcard)
+    local findNetcardConnected = function(Netcards, assigned_netcard)
         for _, found_netcard in pairs(Netcards) do
             if found_netcard == assigned_netcard then
                 return true
@@ -50,24 +43,35 @@ function networkLib.autodetect(self)
         end
         return false
     end
+---------------------
+
+--- Autodetects network cards.
+---@param self table
+function networkLib.autodetect(self)
+    local Netcards = getPCIDevices(findClass("NetworkCard"))
+    local Case = computer:getInstance()
 
     -- Checks and removes invalid or removed netcards.
-    for assigned_netcard, net_table in pairs(self.netcards) do
-        if not findNetcardConnected(assigned_netcard) then
+    for assigned_netcard, netcard_table in pairs(self.netcards) do
+        if not findNetcardConnected(Netcards, assigned_netcard) then
             self.netcards[assigned_netcard] = nil
-            print(concat({"Network Card ",net_table.count," removed!"}))
+            print(concat({"Network Card ", netcard_table.count, " was removed!"}))
         end
     end
 
     -- Assigns new netcards.
     for i, Netcard in pairs(Netcards) do
-        if not findNetcard(Netcard) then
+        if not findNetcard(self, Netcard) then
             if not pcall(function()
                 Netcard:closeAll()
                 listen(Netcard)
-                self.netcards[Netcard] = {nick = Netcard.nick, count = i, sockets = {}}
+                self.netcards[Netcard] = {
+                    nick = Netcard.nick,
+                    count = i,
+                    sockets = {},
+                }
                 print(concat({"Network Card ", i, " found!"}))
-                renameNetcards()
+                renameNetcards(self, Case)
             end) then
                 self.netcards[Netcard] = nil
             end
