@@ -1,10 +1,8 @@
 local processLib = require("process")
 local networkLib = {
-    local_protocols = {},
-    external_protocols = {},
     netcards = {},
-    max_ports = 10,
-    max_connections = 10,
+    max_app_ports = 10,
+    max_app_connections = 10,
 }
 
 -- Local Functions --
@@ -68,7 +66,7 @@ function networkLib.autodetect(self)
                 self.netcards[Netcard] = {
                     nick = Netcard.nick,
                     count = i,
-                    sockets = {},
+                    sockets = {}, --[port] = {process = process}
                 }
                 print(concat({"Network Card ", i, " found!"}))
                 renameNetcards(self, Case)
@@ -80,7 +78,9 @@ function networkLib.autodetect(self)
 
 end
 
--- Needs refactoring.\/
+--function networkLib.newconnect(self, )
+
+--end
 
 function networkLib.connections(self)
     --Manages network connections.
