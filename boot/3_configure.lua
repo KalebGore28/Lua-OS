@@ -1,5 +1,6 @@
 local lines = string.split(computer.getEEPROM(), "\n")
 
+-- Check if the bootloader is already configured (If this is first boot)
 if lines[10] ~= "--- Root UUID ------------------------------" then
     local new_lines = {}
     new_lines[1] = "--- Lua Os Bootloader ----------------------"
@@ -18,4 +19,6 @@ if lines[10] ~= "--- Root UUID ------------------------------" then
     new_lines[14] = "filesystem.doFile(\"/root/Lua-OS/boot/run.lua\")"
     new_lines[15] = "--------------------------------------------"
     computer.setEEPROM(table.concat(new_lines, "\n"))
+
+    filesystem.createDir("/root/Lua-OS/media") --so that the user can mount media drives
 end
