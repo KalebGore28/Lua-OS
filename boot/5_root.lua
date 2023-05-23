@@ -13,7 +13,7 @@ local _, shell = processLib.create("shell", shell_func, _ENV, 1) --immediate roo
 
 -- Processes
 local processes = {
-    shell = shell,
+    shell = shell
 }
 
 local mstart = computer.millis()

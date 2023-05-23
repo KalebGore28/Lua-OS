@@ -13,11 +13,11 @@ function tableLib.encode(_table)
     local tablestring = {}
     for key, value in pairs(_table) do
         if type(value) == "string" then
-            value = concat({"\"",gsub(value, "\"", "\\\""), "\""})
+            value = concat({"\"", gsub(value, "\"", "\\\""), "\""})
         elseif type(value) == "table" then
             value = tableLib.encode(value)
         else
-            value = concat({"'",tostring(value),"'"})
+            value = concat({"'", tostring(value), "'"})
         end
         insert(tablestring, concat({key, " = ", value, ", "}))
     end
@@ -28,9 +28,11 @@ end
 ---@param tablestring string
 ---@return table|boolean
 function tableLib.decode(tablestring)
-    local stat, return_val = pcall(function() 
-        return load(concat({"return ",tablestring}))()
-    end)
+    local stat, return_val = pcall(
+        function()
+            return load(concat({"return ", tablestring}))()
+        end
+    )
     return return_val or stat
 end
 

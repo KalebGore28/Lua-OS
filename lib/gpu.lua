@@ -1,52 +1,51 @@
 local gpuLib = {
-    gpus = {},
+    gpus = {}
 }
 
 -- Local Functions --
 local concat, getPCIDevices =
     table.concat, computer.getPCIDevices
 ---------------------
-    -- Checks if gpu is already assigned.
-    local findGPU = function(self, found_gpu)
-        for assigned_gpu, _ in pairs(self.gpus) do
-            if assigned_gpu == found_gpu then
-                return true
-            end
+-- Checks if gpu is already assigned.
+local findGPU = function(self, found_gpu)
+    for assigned_gpu, _ in pairs(self.gpus) do
+        if assigned_gpu == found_gpu then
+            return true
         end
-        return false
     end
+    return false
+end
 
-    -- Checks if gpu is still connected.
-    local findGPUConnected = function(GPUs, assigned_gpu)
-        for _, found_gpu in pairs(GPUs) do
-            if found_gpu == assigned_gpu then
-                return true
-            end
+-- Checks if gpu is still connected.
+local findGPUConnected = function(GPUs, assigned_gpu)
+    for _, found_gpu in pairs(GPUs) do
+        if found_gpu == assigned_gpu then
+            return true
         end
-        return false
     end
+    return false
+end
 
-    -- Checks if screen is already assigned.
-    local findScreen = function(self, found_screen)
-        for _, gpu_table in pairs(self.gpus) do
-            if gpu_table.screen == found_screen then
-                return true
-            end
+-- Checks if screen is already assigned.
+local findScreen = function(self, found_screen)
+    for _, gpu_table in pairs(self.gpus) do
+        if gpu_table.screen == found_screen then
+            return true
         end
-        return false
     end
+    return false
+end
 
-    -- Checks if screen is still connected.
-    local findScreenConnected = function(Screens, assigned_screen)
-        for _, found_screen in pairs(Screens) do
-            if found_screen == assigned_screen then
-                return true
-            end
+-- Checks if screen is still connected.
+local findScreenConnected = function(Screens, assigned_screen)
+    for _, found_screen in pairs(Screens) do
+        if found_screen == assigned_screen then
+            return true
         end
-        return false
     end
+    return false
+end
 ---------------------
-
 
 --- Autodetects GPUs.
 ---@param self table
@@ -57,14 +56,14 @@ function gpuLib.autodetect(self)
     -- Assigns new gpus.
     -- Refactor to react to:
     -- 1. Gpu connected with screen present. --prints "Binding screen to GPU#"
-        -- Adds gpu and binds screen to it.
+    -- Adds gpu and binds screen to it.
     -- 2. Screen connected with gpu present. --prints "Binding GPU# to screen"
-        -- Adds screen to gpu.
+    -- Adds screen to gpu.
     ------------------------------------------
     -- 3. Screen disconnected with gpu present. --prints "WARNING! Screen disconnected from GPU#!"
-        -- Changes gpu screen to nil.
+    -- Changes gpu screen to nil.
     -- 4. Gpu disconnected with screen present. --prints "GPU# disconnected!"
-        -- Removes gpu.
+    -- Removes gpu.
     ------------------------------------------
     -- Assigns new gpus and existing screens. (1)
     for _, found_gpu in pairs(GPUs) do
@@ -73,8 +72,8 @@ function gpuLib.autodetect(self)
             for i, found_screen in pairs(Screens) do
                 -- If screen is not assigned.
                 if not findScreen(self, found_screen) then
-                    self.gpus[found_gpu] = { count = i, screen = found_screen, lessors = {}, currlessor = 0 }
-                    print(concat({"Binding ", tostring(found_screen), " to GPU",i}))
+                    self.gpus[found_gpu] = {count = i, screen = found_screen, lessors = {}, currlessor = 0}
+                    print(concat({"Binding ", tostring(found_screen), " to GPU", i}))
                     break
                 end
             end
@@ -87,7 +86,7 @@ function gpuLib.autodetect(self)
             for gpu, gpu_table in pairs(self.gpus) do
                 if not gpu_table.screen then
                     gpu_table.screen = found_screen
-                    print(concat({"Binding GPU",gpu_table.count," to ",tostring(gpu_table.screen)}))
+                    print(concat({"Binding GPU", gpu_table.count, " to ", tostring(gpu_table.screen)}))
                     break
                 end
             end
@@ -98,7 +97,7 @@ function gpuLib.autodetect(self)
     for _, gpu_table in pairs(self.gpus) do
         if gpu_table.screen then
             if not findScreenConnected(Screens, gpu_table.screen) then
-                print(concat({"WARNING! Screen disconnected from GPU",gpu_table.count,"!"}))
+                print(concat({"WARNING! Screen disconnected from GPU", gpu_table.count, "!"}))
                 gpu_table.screen = nil
             end
         end
@@ -107,7 +106,7 @@ function gpuLib.autodetect(self)
     -- Checks and removes invalid or removed gpus. (4)
     for gpu, gpu_table in pairs(self.gpus) do
         if not findGPUConnected(GPUs, gpu) then
-            print(concat({"WARNING! GPU",gpu_table.count," disconnected from ", tostring(gpu_table.screen), "!" }))
+            print(concat({"WARNING! GPU", gpu_table.count, " disconnected from ", tostring(gpu_table.screen), "!"}))
             self.gpus[gpu] = nil
         end
     end
@@ -123,55 +122,59 @@ function gpuLib.buffer_flush(self)
             gpu:setBuffer(lessor.buffer)
             gpu:flush()
             lessor.flushed = false
-            --print(gpu,"flushed by lessor",lessor.thread.name)
+        --print(gpu,"flushed by lessor",lessor.thread.name)
         end
     end
 end
-function gpuLib.alternate_lessors(self,gpu,reverse)
+function gpuLib.alternate_lessors(self, gpu, reverse)
     --Basically alternates the lessors.
-        local gpu_table = self.gpus[gpu]
-        if not gpu_table then return false end
+    local gpu_table = self.gpus[gpu]
+    if not gpu_table then
+        return false
+    end
     --Counts how many lessors the gpu has.
-        local count = 0
-        for i, _ in pairs(gpu_table.lessors) do count = i end
-        if count == 0 then
-            return false, "No process lessors."
-        end
+    local count = 0
+    for i, _ in pairs(gpu_table.lessors) do
+        count = i
+    end
+    if count == 0 then
+        return false, "No process lessors."
+    end
     --Sets the current lessor index number.
-        if not reverse then
-            --If not reverse then alternates forwards.
-            if gpu_table.currlessor + 1 > count then
-                gpu_table.currlessor = 1
-            else
-                gpu_table.currlessor = gpu_table.currlessor + 1
-            end
+    if not reverse then
+        --If not reverse then alternates forwards.
+        if gpu_table.currlessor + 1 > count then
+            gpu_table.currlessor = 1
         else
-            --If reverse then alternates backwards.
-            if gpu_table.currlessor - 1 <= 0 then
-                gpu_table.currlessor = count
-            else
-                gpu_table.currlessor = gpu_table.currlessor - 1
-            end
+            gpu_table.currlessor = gpu_table.currlessor + 1
         end
+    else
+        --If reverse then alternates backwards.
+        if gpu_table.currlessor - 1 <= 0 then
+            gpu_table.currlessor = count
+        else
+            gpu_table.currlessor = gpu_table.currlessor - 1
+        end
+    end
 end
-function gpuLib.gpuEvent(self,estring,gpu,var1,var2,var3)
+function gpuLib.gpuEvent(self, estring, gpu, var1, var2, var3)
     local gpu_table = self.gpus[gpu]
     if gpu_table then
         local lessor = gpu_table.lessors[gpu_table.currlessor]
         if lessor then
-            lessor.thread:pushEvent(estring,var1,var2,var3)
+            lessor.thread:pushEvent(estring, var1, var2, var3)
         end
     end
 end
 
 --Authorized calling functions
 function gpuLib.add_lessor(self)
-    local processLib = require('process')
+    local processLib = require("process")
     local process, thread, main = processLib:running()
 
     --temp
     local gpu = nil
-    for i,m in pairs(self.gpus) do
+    for i, m in pairs(self.gpus) do
         gpu = i
         break
     end
@@ -180,49 +183,49 @@ function gpuLib.add_lessor(self)
     local gpu_table = self.gpus[gpu]
     if gpu_table then
         local buffer = gpu:getBuffer()
-        local w,h = buffer:getSize()
-        buffer:fill(0,0,w,h,"",{0,0,0,0},{0,0,0,0})
+        local w, h = buffer:getSize()
+        buffer:fill(0, 0, w, h, "", {0, 0, 0, 0}, {0, 0, 0, 0})
         local new_table = {
             thread = process.currentThread,
             buffer = buffer,
-            flushed = false,
+            flushed = false
         }
         --Gpu functions.
-            function new_table.setText(self,x,y,text,fore,back)
-                fore = fore or {1,1,1,1}
-                back = back or {0,0,0,0}
-                self.buffer:setText(x,y,text,fore,back)
+        function new_table.setText(self, x, y, text, fore, back)
+            fore = fore or {1, 1, 1, 1}
+            back = back or {0, 0, 0, 0}
+            self.buffer:setText(x, y, text, fore, back)
+        end
+        function new_table.fill(self, x, y, w, h, char, fore, back)
+            fore = fore or {1, 1, 1, 1}
+            back = back or {0, 0, 0, 0}
+            self.buffer:fill(x, y, w, h, char, fore, back)
+        end
+        function new_table.setSize(self, w, h)
+            self.buffer:setSize(w, h)
+        end
+        function new_table.getSize(self)
+            return self.buffer:getSize()
+        end
+        function new_table.setBuffer(self, new_buffer)
+            if type(new_buffer) == "userdata" then
+                self.buffer = new_buffer
+                return true
+            else
+                return false
             end
-            function new_table.fill(self,x,y,w,h,char,fore,back)
-                fore = fore or {1,1,1,1}
-                back = back or {0,0,0,0}
-                self.buffer:fill(x,y,w,h,char,fore,back)
-            end
-            function new_table.setSize(self,w,h)
-                self.buffer:setSize(w,h)
-            end
-            function new_table.getSize(self)
-                return self.buffer:getSize()
-            end
-            function new_table.setBuffer(self,new_buffer)
-                if type(new_buffer) == "userdata" then
-                    self.buffer = new_buffer
-                    return true
-                else
-                    return false
-                end
-            end
-            function new_table.getBuffer(self)
-                return self.buffer
-            end
-            function new_table.clear(self)
-                local w,h = self.buffer:getSize()
-                self.buffer:fill(0,0,w,h,"")
-            end
-            function new_table.flush(self)
-                self.flushed = true
-            end
-        table.insert(gpu_table.lessors,new_table)
+        end
+        function new_table.getBuffer(self)
+            return self.buffer
+        end
+        function new_table.clear(self)
+            local w, h = self.buffer:getSize()
+            self.buffer:fill(0, 0, w, h, "")
+        end
+        function new_table.flush(self)
+            self.flushed = true
+        end
+        table.insert(gpu_table.lessors, new_table)
         for idx, curr_table in pairs(gpu_table.lessors) do
             if curr_table == new_table then
                 gpu_table.currlessor = idx

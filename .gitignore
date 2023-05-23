@@ -45,3 +45,10 @@ system/._lib
 system/lib/._process.lua
 ._media
 lib/._thread.lua
+lib/._argparse.lua
+lib/._base.lua
+lib/._color.lua
+lib/._math.lua
+lib/._string.lua
+lib/._table.lua
+lib/._utils.lua

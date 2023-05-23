@@ -14,7 +14,7 @@ end
 ---@param decimal number
 ---@return number
 function mathLib.round(value, decimal)
-    local mult = 10^(decimal or 0)
+    local mult = 10 ^ (decimal or 0)
     return mathLib.floor(value * mult + 0.5) / mult
 end
 
@@ -88,7 +88,7 @@ end
 ---@param value number
 ---@return boolean
 function mathLib.isPrime(value)
-    for i = 2, value^(1/2) do
+    for i = 2, value ^ (1 / 2) do
         if (value % i) == 0 then
             return false
         end

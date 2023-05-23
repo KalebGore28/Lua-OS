@@ -1,31 +1,31 @@
 local luaos = {
     _private = {
         _permissions = {},
-        _envs = {},
+        _envs = {}
     },
     _authorized = {
         _settings = {
             startup_apps = {},
             fps_limit = 20,
             timezone = nil,
-            time_24hour = false,
-        },
+            time_24hour = false
+        }
     },
     _public = {
         _sysinfo = {
             hostname = "nil",
             os_version = "nil",
             shell_version = "nil",
-            timezone = "nil",
+            timezone = "nil"
         },
         _stats = {
             ctime = {},
             uptime = {},
             fps = 0,
             exec_ms = 0,
-            highest_ms = 0,
-        },
-    },
+            highest_ms = 0
+        }
+    }
 }
 
 _G.luaos = luaos

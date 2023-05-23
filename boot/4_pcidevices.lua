@@ -1,7 +1,7 @@
 local Case = computer:getInstance()
 
-if tostring(string.match(tostring(Case.nick),"%d%d%d%d%d%d%d%d%d")) ~= tostring(Case.hash) then
-    Case.nick = table.concat({"Lua_PC: ",Case.hash})
+if tostring(string.match(tostring(Case.nick), "%d%d%d%d%d%d%d%d%d")) ~= tostring(Case.hash) then
+    Case.nick = table.concat({"Lua_PC: ", Case.hash})
 end
 event.listen(Case)
 
