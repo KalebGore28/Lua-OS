@@ -28,3 +28,11 @@ system/lib/._filesystem.lua
 system/lib/._gpu.lua
 system/lib/._json.lua
 system/lib/._time.lua
+._run
+lib/._filesystem.lua
+lib/._gpu.lua
+lib/._internet.lua
+lib/._json.lua
+lib/._network.lua
+lib/._time.lua
+run/._shell.lua
