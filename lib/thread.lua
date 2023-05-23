@@ -2,8 +2,15 @@ local threadLib = {}
 
 -- Local Functions --
 local insert, remove, pack, resume, status, create, yield, traceback, setupvalue =
-    table.insert, table.remove, table.pack, coroutine.resume, coroutine.status,
-    coroutine.create, coroutine.yield, debug.traceback, debug.setupvalue
+    table.insert,
+    table.remove,
+    table.pack,
+    coroutine.resume,
+    coroutine.status,
+    coroutine.create,
+    coroutine.yield,
+    debug.traceback,
+    debug.setupvalue
 ---------------------
 
 --- Creates a new thread.
@@ -24,7 +31,7 @@ function threadLib.create(name, cofunc, threadEnv, ...)
     if not threadEnv then
         threadEnv = {
             coroutine = {},
-            pairs = pairs,
+            pairs = pairs
         }
     end
     threadEnv.coroutine = threadEnv.coroutine or {}
@@ -43,43 +50,43 @@ function threadLib.create(name, cofunc, threadEnv, ...)
         events = {},
         params = pack(...) or {},
         autoRestarts = 5,
-
         --Boolean props
         isAlive = true,
         isSuspended = false,
         isRestartable = true,
         isFirstStart = true,
-
         --Stats
         --uptime = 0,
         --execCycleTime = 0,
         logs = {},
-        debug = {},
+        debug = {}
     }
     local meta = {
         __name = "Thread " .. name
     }
     --- Resumes the thread.
     function thread.resume(self)
-        if not self.isAlive then return self:status() end
+        if not self.isAlive then
+            return self:status()
+        end
 
         local events = {}
         if self.isFirstStart then
             events = self.params
             self.isFirstStart = false
             --_ENV Setup(that requires self)
-                threadEnv.pullEvent = function ()
-                    local _event = self.events[1] or {}
-                    remove(self.events, 1)
-                    return _event
-                end
+            threadEnv.pullEvent = function()
+                local _event = self.events[1] or {}
+                remove(self.events, 1)
+                return _event
+            end
         else
             events = self.events
         end
 
         local return_table = pack(resume(self.cothread, events))
         if status(self.cothread) == "dead" then
-            insert(self.logs, { "ERROR!!: ", return_table[2], "\n", traceback(self.cothread) })
+            insert(self.logs, {"ERROR!!: ", return_table[2], "\n", traceback(self.cothread)})
             if self.isRestartable and self.autoRestarts ~= 0 then
                 self:restart()
             else
@@ -94,7 +101,7 @@ function threadLib.create(name, cofunc, threadEnv, ...)
     function thread.suspend(self)
         --Currently no function to unsuspend thread and resume() currently ignores suspend flag
         self.isSuspended = true
-        insert(self.logs, { "Success:\tThread has been suspended." })
+        insert(self.logs, {"Success:\tThread has been suspended."})
     end
 
     --- Restarts the thread.
@@ -105,13 +112,13 @@ function threadLib.create(name, cofunc, threadEnv, ...)
         self.isFirstStart = true
         self.autoRestarts = 5
         self.logs = {}
-        insert(self.logs, { "Success:\tThread has been restarted." })
+        insert(self.logs, {"Success:\tThread has been restarted."})
     end
 
     --- Kills the thread.
     function thread.kill(self)
         self.isAlive = false
-        insert(self.logs, { "Success:\tThread has been killed." })
+        insert(self.logs, {"Success:\tThread has been killed."})
     end
 
     --- Returns the status of the thread.
@@ -122,10 +129,10 @@ function threadLib.create(name, cofunc, threadEnv, ...)
     --- Pushes an event to the thread.
     ---@param ... any
     function thread.pushEvent(self, ...)
-        local new_event = { ... }
+        local new_event = {...}
         insert(self.events, new_event)
     end
-    insert(thread.logs, { "Success:\tThread created." })
+    insert(thread.logs, {"Success:\tThread created."})
     setmetatable(thread, meta)
     return true, thread
 end
