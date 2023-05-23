@@ -1,20 +1,31 @@
+-- Hardware Libs
 local filesystemLib = require("filesystem")
 local internetLib = require("internet")
 local networkLib = require("network")
 local gpuLib = require("gpu")
 
+-- Process Lib
 local processLib = require("process")
-local processes = {}
+
+-- Thread Functions
+local shell_func = filesystem.doFile("/root/Lua-OS/run/shell.lua")
+local _, shell = processLib.create("shell", shell_func, _ENV, 1) --immediate root perms temporary
+
+-- Processes
+local processes = {
+    shell = shell,
+}
 
 local mstart = computer.millis()
 local mstop = 0
 while true do
     --print(mstop - mstart)
     --mstart = computer.millis()
-    --event.pull(0.005)
+    event.pull(0.005)
     filesystemLib:autodetect()
     internetLib:autodetect()
     networkLib:autodetect()
     gpuLib:autodetect()
+    processLib:handle(processes)
     --mstop = computer.millis()
 end

@@ -1,6 +1,6 @@
 local require = {
     cached_lib = {},
-    dir = "/root/Lua-OS/system/lib/",
+    dir = "/root/Lua-OS/lib/",
 }
 
 local meta = {

@@ -27,8 +27,9 @@ function processLib.create(name, cofunc, processEnv, maxThreads, ...)
         name = "ProcessNoName"
     end
     --Process Table
+    local _, mainThread = threadLib.create(name, cofunc, processEnv, ...)
     local process = {
-        mainThread = threadLib.create(name, cofunc, processEnv, ...),
+        mainThread = mainThread,
         maxThreads = maxThreads or 0,
         childThreads = {},
     }
@@ -151,8 +152,7 @@ function processLib.handle(self, processes)
     --This allows the users choice of where they want to store their processes.
     --Allowing them to be stored in processLib is convenient but if this lib needs
     --to be reloaded, say with an runtime updated processLib, it will wipe all processes.
-    local processes = processes or self.processes
-    for i, process in pairs(processes) do
+    for name, process in pairs(processes) do
         process:resume()
     end
 end
