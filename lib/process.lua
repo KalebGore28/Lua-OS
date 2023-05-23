@@ -31,80 +31,82 @@ function processLib.create(name, cofunc, processEnv, maxThreads, ...)
     local process = {
         mainThread = mainThread,
         maxThreads = maxThreads or 0,
-        childThreads = {},
+        childThreads = {}
     }
     local meta = {
-        __name = "Process " .. name,
+        __name = "Process " .. name
     }
     --Processes resume function overrides same function created by threadLib.
     process.mainThread.resume = nil
-    
+
     --- Resumes the process.
     function process.resume(self)
-        if not self.mainThread.isAlive then return self:status() end
+        if not self.mainThread.isAlive then
+            return self:status()
+        end
         local events = {}
         if self.mainThread.isFirstStart then
             events = self.mainThread.params
             self.mainThread.isFirstStart = false
             --_ENV Setup(that requires self)
-                processEnv.pullEvent = function()
-                    local _event = self.mainThread.events[1] or {}
-                    remove(self.mainThread.events, 1)
-                    return _event
-                end
-                --Table of controls the process can use to create and control its own childthreads.
-                processEnv.thread = {
-                    new = function(func, env, name, ...)
-                        if not self.childThreads[name] then
-                            name = #self.childThreads + 1
-                        end
-                        local child_thread = threadLib.create(name, func, env, ...)
-                        self.childThreads[name] = child_thread
-                        return name
-                    end,
-                    suspend = function(threadname)
-                        local thread = self.childThreads[threadname]
-                        if thread then
-                            thread:suspend()
-                        end
-                    end,
-                    restart = function(threadname)
-                        local thread = self.childThreads[threadname]
-                        if thread then
-                            thread:restart()
-                        end
-                    end,
-                    kill = function(threadname)
-                        local thread = self.childThreads[threadname]
-                        if thread then
-                            thread:kill()
-                        end
-                    end,
-                    status = function(threadname)
-                        local thread = self.childThreads[threadname]
-                        if thread then
-                            thread:status()
-                        end
-                    end,
-                    pushEvent = function(threadname, ...)
-                        local thread = self.childThreads[threadname]
-                        if thread then
-                            thread:pushEvent(...)
-                        end
-                    end,
-                    handle = function()
-                        for _, thread in pairs(self.childThreads) do
-                            thread:resume()
-                        end
+            processEnv.pullEvent = function()
+                local _event = self.mainThread.events[1] or {}
+                remove(self.mainThread.events, 1)
+                return _event
+            end
+            --Table of controls the process can use to create and control its own childthreads.
+            processEnv.thread = {
+                new = function(func, env, name, ...)
+                    if not self.childThreads[name] then
+                        name = #self.childThreads + 1
                     end
-                }
+                    local child_thread = threadLib.create(name, func, env, ...)
+                    self.childThreads[name] = child_thread
+                    return name
+                end,
+                suspend = function(threadname)
+                    local thread = self.childThreads[threadname]
+                    if thread then
+                        thread:suspend()
+                    end
+                end,
+                restart = function(threadname)
+                    local thread = self.childThreads[threadname]
+                    if thread then
+                        thread:restart()
+                    end
+                end,
+                kill = function(threadname)
+                    local thread = self.childThreads[threadname]
+                    if thread then
+                        thread:kill()
+                    end
+                end,
+                status = function(threadname)
+                    local thread = self.childThreads[threadname]
+                    if thread then
+                        thread:status()
+                    end
+                end,
+                pushEvent = function(threadname, ...)
+                    local thread = self.childThreads[threadname]
+                    if thread then
+                        thread:pushEvent(...)
+                    end
+                end,
+                handle = function()
+                    for _, thread in pairs(self.childThreads) do
+                        thread:resume()
+                    end
+                end
+            }
         else
             events = self.mainThread.events
         end
 
         local return_table = pack(resume(self.mainThread.cothread, events))
         if status(self.mainThread.cothread) == "dead" then
-            insert(self.mainThread.logs, { "ERROR!!: ", return_table[2], "\n", traceback(self.mainThread.cothread) })
+            insert(self.mainThread.logs, {"ERROR!!: ", return_table[2], "\n", traceback(self.mainThread.cothread)})
             print("ERROR!!: ", return_table[2], "\n", traceback(self.mainThread.cothread))
             if self.mainThread.isRestartable and self.mainThread.autoRestarts ~= 0 then
                 self:restart()
@@ -141,8 +143,8 @@ function processLib.create(name, cofunc, processEnv, maxThreads, ...)
     function process.pushEvent(self, ...)
         self.mainThread:pushEvent(...)
     end
-    insert(process.mainThread.logs, { "Success:\tThread created." })
-    setmetatable(process,meta)
+    insert(process.mainThread.logs, {"Success:\tThread created."})
+    setmetatable(process, meta)
     return true, process
 end
 

@@ -2,15 +2,8 @@ local threadLib = {}
 
 -- Local Functions --
 local insert, remove, pack, resume, status, create, yield, traceback, setupvalue =
-    table.insert,
-    table.remove,
-    table.pack,
-    coroutine.resume,
-    coroutine.status,
-    coroutine.create,
-    coroutine.yield,
-    debug.traceback,
-    debug.setupvalue
+    table.insert, table.remove, table.pack, coroutine.resume, coroutine.status,
+    coroutine.create, coroutine.yield, debug.traceback, debug.setupvalue
 ---------------------
 
 --- Creates a new thread.
