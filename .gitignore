@@ -44,3 +44,4 @@ lib/._process.lua
 system/._lib
 system/lib/._process.lua
 ._media
+lib/._thread.lua

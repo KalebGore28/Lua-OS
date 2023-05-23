@@ -65,12 +65,12 @@ end
 function filesystemLib.mount_drive(self, drive)
     if drive ~= root_uuid then
         local UniqueID = sub(drive,1,5)
-        self.drives[drive] = {path = concat({"/root/Lua-OS/media/",UniqueID}), files = {}, perms = {}}
-        print(concat({"Drive connected: '",drive,"' Path: ", self.drives[drive].path}))
-        mount(concat({"/dev",drive}), self.drives[drive].path)
+        self.drives[drive] = { path = concat({ "/root/Lua-OS/media/", UniqueID }), files = {}, perms = {} }
+        print(concat({ "Drive connected: '", drive, "' Path: ", self.drives[drive].path }))
+        mount(concat({ "/dev", drive }), self.drives[drive].path)
     else
-        self.drives[drive] = {path = "/root", files = {}, perms = {}}
-        print(concat({"Root Drive: '",drive,"' Path: /root"}))
+        self.drives[drive] = { path = "/root", files = {}, perms = {} }
+        print(concat({ "Root Drive: '", drive, "' Path: /root" }))
     end
 
 end
@@ -84,7 +84,7 @@ function filesystemLib.unmount_drive(self, rm_drive)
             error("ERROR! ROOT DRIVE CANNOT BE UNMOUNTED WHILE ON!")
         elseif drive == rm_drive then
             self.drives[drive] = nil
-            print(concat({"Drive: '", drive, "' was disconnected."}))
+            print(concat({ "Drive: '", drive, "' was disconnected." }))
         end
     end
 end

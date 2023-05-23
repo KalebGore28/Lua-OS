@@ -6,7 +6,7 @@ local processLib = {
 }
 
 -- Local Functions --
-local insert, remove, pack, resume, status, traceback = 
+local insert, remove, pack, resume, status, traceback =
     table.insert, table.remove, table.pack, coroutine.resume,
     coroutine.status, debug.traceback
 ---------------------
@@ -34,7 +34,7 @@ function processLib.create(name, cofunc, processEnv, maxThreads, ...)
         childThreads = {},
     }
     local meta = {
-        __name = "Process "..name,
+        __name = "Process " .. name,
     }
     --Processes resume function overrides same function created by threadLib.
     process.mainThread.resume = nil
@@ -49,7 +49,7 @@ function processLib.create(name, cofunc, processEnv, maxThreads, ...)
             --_ENV Setup(that requires self)
                 processEnv.pullEvent = function()
                     local _event = self.mainThread.events[1] or {}
-                    remove(self.mainThread.events,1)
+                    remove(self.mainThread.events, 1)
                     return _event
                 end
                 --Table of controls the process can use to create and control its own childthreads.
@@ -93,7 +93,7 @@ function processLib.create(name, cofunc, processEnv, maxThreads, ...)
                         end
                     end,
                     handle = function()
-                        for i, thread in pairs(self.childThreads) do
+                        for _, thread in pairs(self.childThreads) do
                             thread:resume()
                         end
                     end
@@ -102,10 +102,10 @@ function processLib.create(name, cofunc, processEnv, maxThreads, ...)
             events = self.mainThread.events
         end
 
-        local return_table = pack(resume(self.mainThread.cothread,events))
+        local return_table = pack(resume(self.mainThread.cothread, events))
         if status(self.mainThread.cothread) == "dead" then
-            insert(self.mainThread.logs,{"ERROR!!: ",return_table[2],"\n",traceback(self.mainThread.cothread)})
-            print("ERROR!!: ",return_table[2],"\n",traceback(self.mainThread.cothread))
+            insert(self.mainThread.logs, { "ERROR!!: ", return_table[2], "\n", traceback(self.mainThread.cothread) })
+            print("ERROR!!: ", return_table[2], "\n", traceback(self.mainThread.cothread))
             if self.mainThread.isRestartable and self.mainThread.autoRestarts ~= 0 then
                 self:restart()
             else
@@ -138,10 +138,10 @@ function processLib.create(name, cofunc, processEnv, maxThreads, ...)
 
     -- Pushes an event to the process.
     ---@param ... any
-    function process.pushEvent(self,...)
+    function process.pushEvent(self, ...)
         self.mainThread:pushEvent(...)
     end
-    insert(process.mainThread.logs,{"Success:\tThread created."})
+    insert(process.mainThread.logs, { "Success:\tThread created." })
     setmetatable(process,meta)
     return true, process
 end
@@ -152,7 +152,8 @@ function processLib.handle(self, processes)
     --This allows the users choice of where they want to store their processes.
     --Allowing them to be stored in processLib is convenient but if this lib needs
     --to be reloaded, say with an runtime updated processLib, it will wipe all processes.
-    for name, process in pairs(processes) do
+    local processes = processes or self.processes
+    for _, process in pairs(processes) do
         process:resume()
     end
 end

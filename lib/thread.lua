@@ -21,11 +21,11 @@ function threadLib.create(name, cofunc, threadEnv, ...)
         name = "ThreadNoName"
     end
     --Pre _ENV Setup(that dont require self)
-    if not threadEnv then 
-        threadEnv = { 
+    if not threadEnv then
+        threadEnv = {
             coroutine = {},
             pairs = pairs,
-        } 
+        }
     end
     threadEnv.coroutine = threadEnv.coroutine or {}
     threadEnv.coroutine.yield = function()
@@ -57,7 +57,7 @@ function threadLib.create(name, cofunc, threadEnv, ...)
         debug = {},
     }
     local meta = {
-        __name = "Thread "..name
+        __name = "Thread " .. name
     }
     --- Resumes the thread.
     function thread.resume(self)
@@ -70,16 +70,16 @@ function threadLib.create(name, cofunc, threadEnv, ...)
             --_ENV Setup(that requires self)
                 threadEnv.pullEvent = function ()
                     local _event = self.events[1] or {}
-                    remove(self.events,1)
+                    remove(self.events, 1)
                     return _event
                 end
         else
             events = self.events
         end
 
-        local return_table = pack(resume(self.cothread,events))
+        local return_table = pack(resume(self.cothread, events))
         if status(self.cothread) == "dead" then
-            insert(self.logs,{"ERROR!!: ",return_table[2],"\n",traceback(self.cothread)})
+            insert(self.logs, { "ERROR!!: ", return_table[2], "\n", traceback(self.cothread) })
             if self.isRestartable and self.autoRestarts ~= 0 then
                 self:restart()
             else
@@ -94,7 +94,7 @@ function threadLib.create(name, cofunc, threadEnv, ...)
     function thread.suspend(self)
         --Currently no function to unsuspend thread and resume() currently ignores suspend flag
         self.isSuspended = true
-        insert(self.logs,{"Success:\tThread has been suspended."})
+        insert(self.logs, { "Success:\tThread has been suspended." })
     end
 
     --- Restarts the thread.
@@ -105,13 +105,13 @@ function threadLib.create(name, cofunc, threadEnv, ...)
         self.isFirstStart = true
         self.autoRestarts = 5
         self.logs = {}
-        insert(self.logs,{"Success:\tThread has been restarted."})
+        insert(self.logs, { "Success:\tThread has been restarted." })
     end
 
     --- Kills the thread.
     function thread.kill(self)
         self.isAlive = false
-        insert(self.logs,{"Success:\tThread has been killed."})
+        insert(self.logs, { "Success:\tThread has been killed." })
     end
 
     --- Returns the status of the thread.
@@ -121,12 +121,12 @@ function threadLib.create(name, cofunc, threadEnv, ...)
 
     --- Pushes an event to the thread.
     ---@param ... any
-    function thread.pushEvent(self,...)
-        local new_event = {...}
-        insert(self.events,new_event)
+    function thread.pushEvent(self, ...)
+        local new_event = { ... }
+        insert(self.events, new_event)
     end
-    insert(thread.logs,{"Success:\tThread created."})
-    setmetatable(thread,meta)
+    insert(thread.logs, { "Success:\tThread created." })
+    setmetatable(thread, meta)
     return true, thread
 end
 
