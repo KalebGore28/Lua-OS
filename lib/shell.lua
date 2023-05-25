@@ -1,3 +1,4 @@
+-- DEPRECATED: This library is deprecated and will be removed in a future version.
 local shellLib = {
     _private = {},
     _authorized = {},
