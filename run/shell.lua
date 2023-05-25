@@ -4,9 +4,8 @@ local shell = function (params)
         local command_func = filesystem.doFile(command_path)
         return command_func
     end
-    local bin_path = "/root/Lua-OS/bin/"
-    local cd = command_require("cd")
-    cd({"/root"})
+    local cmd = command_require("ls")
+    cmd({"/root/Lua-OS/media"})
     while true do
         coroutine.yield()
     end
