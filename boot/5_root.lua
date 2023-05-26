@@ -3,6 +3,7 @@ local filesystemLib = require("filesystem")
 local internetLib = require("internet")
 local networkLib = require("network")
 local gpuLib = require("gpu")
+local eventLib = require("events")
 
 -- Process Lib
 local processLib = require("process")
@@ -21,11 +22,12 @@ local mstop = 0
 while true do
     --print(mstop - mstart)
     --mstart = computer.millis()
-    event.pull(0.005)
+    eventLib:handleEvent(0.25)
     filesystemLib:autodetect()
     internetLib:autodetect()
     networkLib:autodetect()
     gpuLib:autodetect()
     processLib:handle(processes)
+    gpuLib:buffer_flush()
     --mstop = computer.millis()
 end
