@@ -176,7 +176,6 @@ end
 ---@return boolean
 ---@return string|table
 function gpuLib.add_lessor(self)
-    print("Adding lessor.")
     local thread = running()
     local gpu = getGPU(self)
     local gpu_table = self.gpus[gpu]
