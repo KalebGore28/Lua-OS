@@ -14,12 +14,10 @@ local function main(args)
                 table.insert(tree, p)
             end
         end
-        -- print sorted tree
         for _, p in ipairs(tree) do
             print(p)
         end
     else
-        --FISH.error("No such directory found: " .. list_path)
         print("No such directory found: " .. list_path)
     end
 end
