@@ -1,4 +1,9 @@
-local mathLib = math
+local mathLib = {}
+
+-- Copy all functions from math to mathLib
+for k, v in pairs(math) do
+    mathLib[k] = v
+end
 
 --- Returns clamped value between min and max
 ---@param value number
