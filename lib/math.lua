@@ -127,4 +127,6 @@ function mathLib.lcm(a, b)
     return (a * b) / mathLib.gcd(a, b)
 end
 
+print("Hello")
+
 return mathLib
