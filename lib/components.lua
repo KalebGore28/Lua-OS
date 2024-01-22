@@ -1,4 +1,4 @@
--- MAJOR REVISIONS in future versions
+-- !MAJOR REVISIONS in future versions
 local componentsLib = {
     _public = {
         cached_devices = {

@@ -1,4 +1,4 @@
--- DEPRECATED: This library is no longer supported and will be removed in a future version.
+-- !DEPRECATED: This library is no longer supported and will be removed in a future version.
 local clockLib = {
     _private = {},
     _authorized = {},
