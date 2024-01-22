@@ -7,8 +7,8 @@ local concat, insert, lower, floor, max, min =
 ---------------------
 
 --- Creates a new color struct
----@param color number[] {255,255,255,255} or [.r=0,.g=0,.b=0,.a=255]
----@return table
+---@param color table|number[] A table with `r`, `g`, `b`, `a` fields or a list with 4 numbers
+---@return table color a color struct with `r`, `g`, `b`, `a` fields and custom behavior for `tostring`, `add`, `eq`, and `pairs` operations
 function colorLib.new(color)
     --- If the color is already a color struct, return it
     if type(color) == "table" and color.r and color.g and color.b and color.a and getmetatable(color) then

@@ -5,7 +5,6 @@ for k, v in pairs(string) do
     stringLib[k] = v
 end
 
-
 -- Local Functions --
 local floor, concat =
     math.floor, table.concat
