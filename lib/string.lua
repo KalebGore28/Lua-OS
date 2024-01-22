@@ -6,8 +6,7 @@ for k, v in pairs(string) do
 end
 
 -- Local Functions --
-local floor, concat =
-    math.floor, table.concat
+local floor, concat = math.floor, table.concat
 ---------------------
 
 --- Splits the string by the separator/s
@@ -134,13 +133,9 @@ end
 ---@param str string
 ---@return string
 function stringLib.toCamelCase(str)
-    local str =
-        str:gsub(
-        "(%a)([%w_']*)",
-        function(first, rest)
-            return first:upper() .. rest:lower()
-        end
-    )
+    local str = str:gsub("(%a)([%w_']*)", function(first, rest)
+        return first:upper() .. rest:lower()
+    end)
     return str:sub(1, 1):lower() .. str:sub(2)
 end
 
@@ -148,13 +143,9 @@ end
 ---@param str string
 ---@return string
 function stringLib.toPascalCase(str)
-    local str =
-        str:gsub(
-        "(%a)([%w_']*)",
-        function(first, rest)
-            return first:upper() .. rest:lower()
-        end
-    )
+    local str = str:gsub("(%a)([%w_']*)", function(first, rest)
+        return first:upper() .. rest:lower()
+    end)
     return str
 end
 

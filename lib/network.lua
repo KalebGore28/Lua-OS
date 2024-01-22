@@ -2,45 +2,43 @@ local processLib = require("process")
 local networkLib = {
     netcards = {},
     max_app_ports = 10,
-    max_app_connections = 10,
+    max_app_connections = 10
 }
 
 -- Local Functions --
-local concat, listen, getPCIDevices =
-    table.concat, event.listen,
-    computer.getPCIDevices
+local concat, listen, getPCIDevices = table.concat, event.listen, computer.getPCIDevices
 ---------------------
-    -- Renames all network cards.
-    local renameNetcards = function(self, Case)
-        local count = 1
-        for assigned_netcard, netcard_table in pairs(self.netcards) do
-            pcall(function()
-                assigned_netcard.nick = concat({"Netcard", count, ": ", Case.hash})
-                netcard_table.count = count
-            end)
-            count = count + 1
-        end
+-- Renames all network cards.
+local renameNetcards = function(self, Case)
+    local count = 1
+    for assigned_netcard, netcard_table in pairs(self.netcards) do
+        pcall(function()
+            assigned_netcard.nick = concat({"Netcard", count, ": ", Case.hash})
+            netcard_table.count = count
+        end)
+        count = count + 1
     end
+end
 
-    -- Checks if netcard is already assigned.
-    local findNetcard = function(self, found_netcard)
-        for assigned_netcard, _ in pairs(self.netcards) do
-            if assigned_netcard == found_netcard then
-                return true
-            end
+-- Checks if netcard is already assigned.
+local findNetcard = function(self, found_netcard)
+    for assigned_netcard, _ in pairs(self.netcards) do
+        if assigned_netcard == found_netcard then
+            return true
         end
-        return false
     end
+    return false
+end
 
-    -- Checks if netcard is still connected.
-    local findNetcardConnected = function(Netcards, assigned_netcard)
-        for _, found_netcard in pairs(Netcards) do
-            if found_netcard == assigned_netcard then
-                return true
-            end
+-- Checks if netcard is still connected.
+local findNetcardConnected = function(Netcards, assigned_netcard)
+    for _, found_netcard in pairs(Netcards) do
+        if found_netcard == assigned_netcard then
+            return true
         end
-        return false
     end
+    return false
+end
 ---------------------
 
 --- Autodetects network cards.
@@ -66,7 +64,7 @@ function networkLib.autodetect(self)
                 self.netcards[Netcard] = {
                     nick = Netcard.nick,
                     count = i,
-                    sockets = {}, --[port] = {process = process}
+                    sockets = {} -- [port] = {process = process}
                 }
                 print(concat({"Network Card ", i, " found!"}))
                 renameNetcards(self, Case)
@@ -78,11 +76,11 @@ function networkLib.autodetect(self)
 
 end
 
---function networkLib.newconnect(self, )
+-- function networkLib.newconnect(self, )
 
---end
+-- end
 
---function networkLib.connections(self)
+-- function networkLib.connections(self)
 --    --Manages network connections.
 --    for netcard, atable in pairs(self.netcards) do
 --        for portnum, socket in pairs(atable.sockets) do
@@ -96,9 +94,9 @@ end
 --            end
 --        end
 --    end
---end
+-- end
 
---function networkLib.openpacket(self,netcard,sender,port,packetstring)
+-- function networkLib.openpacket(self,netcard,sender,port,packetstring)
 --    --Gets port owner.
 --        local portowner = self.netcards[netcard].sockets[port]
 --    --Attempts to converts packet to lua table.
@@ -147,9 +145,9 @@ end
 --            protocol:close(netcard,sender,port,packet_table)
 --            return
 --        end
---end
+-- end
 
---function networkLib.closeAll(self)
+-- function networkLib.closeAll(self)
 --    --Closes all ports and connections
 --    for netcard, atable in pairs(self.netcards) do
 --        for portnum, socket in pairs(atable.sockets) do
@@ -160,9 +158,9 @@ end
 --        end
 --        netcard:closeAll()
 --    end
---end
+-- end
 
---function networkLib.newconnection(self,protocol,destination_ip,srcport,dstport,max_connections)
+-- function networkLib.newconnection(self,protocol,destination_ip,srcport,dstport,max_connections)
 --    local cp, cthread, main = processLib:running()
 --    local protocol = self.local_protocols[protocol]
 --
@@ -190,9 +188,9 @@ end
 --        end
 --    end
 --    return false, "Unknown error!"
---end
+-- end
 
---function networkLib.getopenport(self)
+-- function networkLib.getopenport(self)
 --    for i=0, 10000 do
 --        for netcard, atable in pairs(self.netcards) do
 --            if not atable.sockets[i] then
@@ -201,9 +199,9 @@ end
 --        end
 --    end
 --    return false, "All ports occupied."
---end
+-- end
 
---function networkLib.open(self,port,max_connections)
+-- function networkLib.open(self,port,max_connections)
 --    local cp, cthread, main = processLib:running()
 --    if cp.port_count == self.max_ports then 
 --        return false, "Max ports reached."
@@ -228,9 +226,9 @@ end
 --    else
 --        return false, "No network card found."
 --    end
---end
+-- end
 
---function networkLib.close(self,port)
+-- function networkLib.close(self,port)
 --    local cp, cthread, main = processLib:running()
 --    for netcard, atable in pairs(self.netcards) do
 --        if atable.sockets[port] then
@@ -240,6 +238,6 @@ end
 --        end
 --    end
 --    return false, "Couldn't close port."
---end
+-- end
 
 return networkLib

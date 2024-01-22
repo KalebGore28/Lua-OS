@@ -20,5 +20,5 @@ if lines[10] ~= "--- Root UUID ------------------------------" then
     new_lines[15] = "--------------------------------------------"
     computer.setEEPROM(table.concat(new_lines, "\n"))
 
-    filesystem.createDir("/root/Lua-OS/media") --so that the user can mount media drives
+    filesystem.createDir("/root/Lua-OS/media") -- so that the user can mount media drives
 end

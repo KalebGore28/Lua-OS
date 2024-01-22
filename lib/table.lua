@@ -6,9 +6,7 @@ for k, v in pairs(table) do
 end
 
 -- Local Functions --
-local concat, gsub, insert =
-    table.concat, string.gsub,
-    table.insert
+local concat, gsub, insert = table.concat, string.gsub, table.insert
 ---------------------
 
 --- Encodes a table into a string.
@@ -33,11 +31,9 @@ end
 ---@param tablestring string
 ---@return table|boolean
 function tableLib.decode(tablestring)
-    local stat, return_val = pcall(
-        function()
-            return load(concat({"return ", tablestring}))()
-        end
-    )
+    local stat, return_val = pcall(function()
+        return load(concat({"return ", tablestring}))()
+    end)
     return return_val or stat
 end
 

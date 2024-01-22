@@ -1,12 +1,11 @@
---Code credit goes to @Panakotta00
+-- Code credit goes to @Panakotta00
 local bootEntries = {}
 local bootOrder = {}
 local bootFolder = "/root/Lua-OS/boot"
 
---local functions--
-local insert, sort, concat, childs, path, doFile =
-    table.insert, table.sort, table.concat,
-	filesystem.childs, filesystem.path, filesystem.doFile
+-- local functions--
+local insert, sort, concat, childs, path, doFile = table.insert, table.sort, table.concat, filesystem.childs,
+    filesystem.path, filesystem.doFile
 -------------------
 
 for _, child in pairs(childs(bootFolder)) do

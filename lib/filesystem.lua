@@ -2,19 +2,17 @@ local filesystemLib = {
     drives = {}
 }
 
---notes
---filesystemupdate #0 means a file has been created
---filesystemupdate #1 means a file has been deleted
---filesystemupdate #2 means a file has changed
---filesystemupdate #3 means a file has been renamed
---filesystemupdate #4 means a drive has been mounted.
---filesystemupdate #5 means a drive has been disconnected
+-- notes
+-- filesystemupdate #0 means a file has been created
+-- filesystemupdate #1 means a file has been deleted
+-- filesystemupdate #2 means a file has changed
+-- filesystemupdate #3 means a file has been renamed
+-- filesystemupdate #4 means a drive has been mounted.
+-- filesystemupdate #5 means a drive has been disconnected
 --
 
 -- Local Functions --
-local concat, childs, mount, sub =
-    table.concat, filesystem.childs,
-    filesystem.mount, string.sub
+local concat, childs, mount, sub = table.concat, filesystem.childs, filesystem.mount, string.sub
 ---------------------
 -- Checks if drive is still connected.
 local findDrive = function(self, found_drive)
@@ -65,11 +63,19 @@ end
 function filesystemLib.mount_drive(self, drive)
     if drive ~= root_uuid then
         local UniqueID = sub(drive, 1, 5)
-        self.drives[drive] = {path = concat({"/root/Lua-OS/media/", UniqueID}), files = {}, perms = {}}
+        self.drives[drive] = {
+            path = concat({"/root/Lua-OS/media/", UniqueID}),
+            files = {},
+            perms = {}
+        }
         print(concat({"Drive connected: '", drive, "' Path: ", self.drives[drive].path}))
         mount(concat({"/dev", drive}), self.drives[drive].path)
     else
-        self.drives[drive] = {path = "/root", files = {}, perms = {}}
+        self.drives[drive] = {
+            path = "/root",
+            files = {},
+            perms = {}
+        }
         print(concat({"Root Drive: '", drive, "' Path: /root"}))
     end
 end
@@ -91,10 +97,10 @@ end
 -- Needs refactoring. \/
 
 function filesystemLib.autoclose(self)
-    --auto removes no longer open files
+    -- auto removes no longer open files
 end
 
---Code below this is not finished--
+-- Code below this is not finished--
 
 function filesystemLib.initFileSystem()
 end

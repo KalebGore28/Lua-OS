@@ -3,9 +3,8 @@ local gpuLib = {
 }
 
 -- Local Functions --
-local concat, insert, getPCIDevices, listen, running =
-    table.concat, table.insert, computer.getPCIDevices,
-    event.listen, coroutine.running
+local concat, insert, getPCIDevices, listen, running = table.concat, table.insert, computer.getPCIDevices, event.listen,
+    coroutine.running
 ---------------------
 -- Checks if gpu is already assigned.
 local findGPU = function(self, found_gpu)
@@ -91,7 +90,14 @@ function gpuLib.autodetect(self)
             for i, found_screen in pairs(Screens) do
                 -- If screen is not assigned.
                 if not findScreen(self, found_screen) then
-                    self.gpus[found_gpu] = {count = i, screen = found_screen, lessors = { count = 0 }, currlessor = 0}
+                    self.gpus[found_gpu] = {
+                        count = i,
+                        screen = found_screen,
+                        lessors = {
+                            count = 0
+                        },
+                        currlessor = 0
+                    }
                     pcall(function()
                         found_gpu:bindScreen(found_screen)
                         listen(found_gpu)
@@ -137,7 +143,7 @@ function gpuLib.autodetect(self)
             self.gpus[gpu] = nil
         end
     end
-    --gpuStatus()
+    -- gpuStatus()
 end
 
 --- Passes gpu events to lessors.
@@ -180,8 +186,12 @@ function gpuLib.add_lessor(self)
     local gpu = getGPU(self)
     local gpu_table = self.gpus[gpu]
     if gpu then
-        local stat, buffer = pcall(function() return gpu:getBuffer() end)
-        if not stat then return false, "Error!" end
+        local stat, buffer = pcall(function()
+            return gpu:getBuffer()
+        end)
+        if not stat then
+            return false, "Error!"
+        end
         local w, h = buffer:getSize()
         buffer:fill(0, 0, w, h, "", {0, 0, 0, 0}, {0, 0, 0, 0})
         local new_table = {
@@ -189,7 +199,7 @@ function gpuLib.add_lessor(self)
             buffer = buffer,
             flushed = false
         }
-        --GPU functions.
+        -- GPU functions.
         function new_table.setText(self, x, y, text, fore, back)
             fore = fore or {1, 1, 1, 1}
             back = back or {0, 0, 0, 0}
@@ -231,7 +241,7 @@ function gpuLib.add_lessor(self)
     return false, "Could not assign lessor."
 end
 
---function gpuLib.alternate_lessors(self, gpu, reverse)
+-- function gpuLib.alternate_lessors(self, gpu, reverse)
 --    --Basically alternates the lessors.
 --    local gpu_table = self.gpus[gpu]
 --    if not gpu_table then
@@ -261,6 +271,6 @@ end
 --            gpu_table.currlessor = gpu_table.currlessor - 1
 --        end
 --    end
---end
+-- end
 
 return gpuLib

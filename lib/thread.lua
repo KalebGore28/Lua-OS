@@ -1,9 +1,8 @@
 local threadLib = {}
 
 -- Local Functions --
-local insert, remove, pack, resume, status, create, yield, traceback, setupvalue =
-    table.insert, table.remove, table.pack, coroutine.resume, coroutine.status,
-    coroutine.create, coroutine.yield, debug.traceback, debug.setupvalue
+local insert, remove, pack, resume, status, create, yield, traceback, setupvalue = table.insert, table.remove,
+    table.pack, coroutine.resume, coroutine.status, coroutine.create, coroutine.yield, debug.traceback, debug.setupvalue
 ---------------------
 
 --- Creates a new thread.
@@ -13,14 +12,14 @@ local insert, remove, pack, resume, status, create, yield, traceback, setupvalue
 ---@vararg any
 ---@return boolean, string|table
 function threadLib.create(name, cofunc, threadEnv, ...)
-    --Validate Checks
+    -- Validate Checks
     if type(cofunc) ~= "function" then
         return false, "Thread must have a function."
     end
     if type(name) ~= "string" or name == "" then
         name = "ThreadNoName"
     end
-    --Pre _ENV Setup(that dont require self)
+    -- Pre _ENV Setup(that dont require self)
     if not threadEnv then
         threadEnv = {
             coroutine = {},
@@ -33,9 +32,9 @@ function threadLib.create(name, cofunc, threadEnv, ...)
         return event
     end
     setupvalue(cofunc, 1, threadEnv)
-    --Thread Table
+    -- Thread Table
     local thread = {
-        --General props
+        -- General props
         name = name,
         cofunc = cofunc,
         _env = threadEnv,
@@ -43,14 +42,14 @@ function threadLib.create(name, cofunc, threadEnv, ...)
         events = {},
         params = pack(...) or {},
         autoRestarts = 5,
-        --Boolean props
+        -- Boolean props
         isAlive = true,
         isSuspended = false,
         isRestartable = true,
         isFirstStart = true,
-        --Stats
-        --uptime = 0,
-        --execCycleTime = 0,
+        -- Stats
+        -- uptime = 0,
+        -- execCycleTime = 0,
         logs = {},
         debug = {}
     }
@@ -67,7 +66,7 @@ function threadLib.create(name, cofunc, threadEnv, ...)
         if self.isFirstStart then
             events = self.params
             self.isFirstStart = false
-            --_ENV Setup(that requires self)
+            -- _ENV Setup(that requires self)
             threadEnv.pullEvent = function()
                 local _event = self.events[1] or {}
                 remove(self.events, 1)
@@ -92,7 +91,7 @@ function threadLib.create(name, cofunc, threadEnv, ...)
 
     --- Suspends the thread.
     function thread.suspend(self)
-        --Currently no function to unsuspend thread and resume() currently ignores suspend flag
+        -- Currently no function to unsuspend thread and resume() currently ignores suspend flag
         self.isSuspended = true
         insert(self.logs, {"Success:\tThread has been suspended."})
     end

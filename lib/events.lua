@@ -1,22 +1,22 @@
---local filesystemLib = require("filesystem")
+-- local filesystemLib = require("filesystem")
 local networkLib = require("network")
 local processLib = require("process")
 local gpuLib = require("gpu")
 local eventsLib = {
-    subscriptions = {},
+    subscriptions = {}
 }
 
---local functions--
-local listen, ignore, ignoreAll, pull, clear, running =
-    event.listen, event.ignore, event.ignoreAll, event.pull, event.clear, coroutine.running
+-- local functions--
+local listen, ignore, ignoreAll, pull, clear, running = event.listen, event.ignore, event.ignoreAll, event.pull,
+    event.clear, coroutine.running
 -------------------
 
---function eventsLib.clear(self)
+-- function eventsLib.clear(self)
 --    local current_thread, main = running()
 --    clear()
---end
+-- end
 --
---function eventsLib.subscribe(self,component)
+-- function eventsLib.subscribe(self,component)
 --    local cp = processLib:running()
 --    if component:getFactoryConnectors()[1] ~= nil then
 --        for i, m in pairs(component:getFactoryConnectors()) do
@@ -24,9 +24,9 @@ local listen, ignore, ignoreAll, pull, clear, running =
 --            listen(m)
 --        end
 --    end
---end
+-- end
 --
---function eventsLib.unsubscribe(self,component)
+-- function eventsLib.unsubscribe(self,component)
 --    local cp = processLib:running()
 --    if component:getFactoryConnectors()[1] ~= nil then
 --        for i, m in pairs(component:getFactoryConnectors()) do
@@ -34,17 +34,21 @@ local listen, ignore, ignoreAll, pull, clear, running =
 --            ignore(m)
 --        end
 --    end
---end
+-- end
 --
---function eventsLib.unsubscribeAll(self)
+-- function eventsLib.unsubscribeAll(self)
 --    self.subscriptions = {}
 --    ignoreAll()
---end
+-- end
 
 function eventsLib.handleEvent(self, pull_count)
     local estring, device, sender, port, msg = pull(pull_count)
-    if estring == nil then return end
-    local _, device_name = pcall(function() return device:getType().name end)
+    if estring == nil then
+        return
+    end
+    local _, device_name = pcall(function()
+        return device:getType().name
+    end)
     if device == nil then
         return false, "No device."
     elseif device_name == "NetworkCard_C" then
@@ -58,7 +62,7 @@ function eventsLib.handleEvent(self, pull_count)
                 self.subscriptions[device.hash] = nil
                 ignore(device)
             else
-                processLib:processEvent(ptable.pid,ptable.tid,estring, device, sender, port, msg)
+                processLib:processEvent(ptable.pid, ptable.tid, estring, device, sender, port, msg)
                 return true, "Event handled."
             end
         end

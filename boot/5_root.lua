@@ -10,7 +10,7 @@ local processLib = require("process")
 
 -- Thread Functions
 local shell_func = filesystem.doFile("/root/Lua-OS/run/shell.lua")
-local _, shell = processLib.create("shell", shell_func, _ENV, 1) --immediate root perms temporary
+local _, shell = processLib.create("shell", shell_func, _ENV, 1) -- immediate root perms temporary
 
 -- Processes
 local processes = {
@@ -20,8 +20,8 @@ local processes = {
 local mstart = computer.millis()
 local mstop = 0
 while true do
-    --print(mstop - mstart)
-    --mstart = computer.millis()
+    -- print(mstop - mstart)
+    -- mstart = computer.millis()
     eventLib:handleEvent(0.25)
     filesystemLib:autodetect()
     internetLib:autodetect()
@@ -29,5 +29,5 @@ while true do
     gpuLib:autodetect()
     processLib:handle(processes)
     gpuLib:buffer_flush()
-    --mstop = computer.millis()
+    -- mstop = computer.millis()
 end

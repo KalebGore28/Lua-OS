@@ -1,8 +1,7 @@
 local baseLib = {}
 -- Local Functions --
-local concat, insert, floor, find, gsub, char =
-    table.concat, table.insert, math.floor,
-    string.find, string.gsub, string.char
+local concat, insert, floor, find, gsub, char = table.concat, table.insert, math.floor, string.find, string.gsub,
+    string.char
 ---------------------
 
 --- Converts a number to a base
@@ -22,7 +21,7 @@ function baseLib.toBase(value, base)
         negative = true
     end
 
-    --Highest resolution it can solve (^6) that i am aware.
+    -- Highest resolution it can solve (^6) that i am aware.
     local num = floor(tonumber(value) * base ^ 6)
     local intT = {}
     value = floor(value)
@@ -42,12 +41,12 @@ function baseLib.toBase(value, base)
     local strdec = concat(decT, "")
     strdec = strdec:match("^" .. strint .. "(.+)")
 
-    --Removes trailing zeros
+    -- Removes trailing zeros
     if strdec then
         strdec = strdec:gsub("0+$", "")
     end
 
-    --Checks whether number was negative
+    -- Checks whether number was negative
     if negative then
         strint = "-" .. strint
     end
@@ -112,28 +111,22 @@ end
 ---@return string
 function baseLib.toBase64(value)
     local b = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-    return ((value:gsub(
-        ".",
-        function(x)
-            local r, b = "", x:byte()
-            for i = 8, 1, -1 do
-                r = r .. (b % 2 ^ i - b % 2 ^ (i - 1) > 0 and "1" or "0")
-            end
-            return r
+    return ((value:gsub(".", function(x)
+        local r, b = "", x:byte()
+        for i = 8, 1, -1 do
+            r = r .. (b % 2 ^ i - b % 2 ^ (i - 1) > 0 and "1" or "0")
         end
-    ) .. "0000"):gsub(
-        "%d%d%d?%d?%d?%d?",
-        function(x)
-            if (#x < 6) then
-                return ""
-            end
-            local c = 0
-            for i = 1, 6 do
-                c = c + (x:sub(i, i) == "1" and 2 ^ (6 - i) or 0)
-            end
-            return b:sub(c + 1, c + 1)
+        return r
+    end) .. "0000"):gsub("%d%d%d?%d?%d?%d?", function(x)
+        if (#x < 6) then
+            return ""
         end
-    ) .. ({"", "==", "="})[#value % 3 + 1])
+        local c = 0
+        for i = 1, 6 do
+            c = c + (x:sub(i, i) == "1" and 2 ^ (6 - i) or 0)
+        end
+        return b:sub(c + 1, c + 1)
+    end) .. ({"", "==", "="})[#value % 3 + 1])
 end
 
 --- Converts a base64 string to a string
@@ -142,31 +135,25 @@ end
 function baseLib.fromBase64(value)
     local b = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
     value = gsub(value, "[^" .. b .. "=]", "")
-    return (value:gsub(
-        ".",
-        function(x)
-            if (x == "=") then
-                return ""
-            end
-            local r, f = "", (b:find(x) - 1)
-            for i = 6, 1, -1 do
-                r = r .. (f % 2 ^ i - f % 2 ^ (i - 1) > 0 and "1" or "0")
-            end
-            return r
+    return (value:gsub(".", function(x)
+        if (x == "=") then
+            return ""
         end
-    ):gsub(
-        "%d%d%d?%d?%d?%d?%d?%d?",
-        function(x)
-            if (#x ~= 8) then
-                return ""
-            end
-            local c = 0
-            for i = 1, 8 do
-                c = c + (x:sub(i, i) == "1" and 2 ^ (8 - i) or 0)
-            end
-            return char(c)
+        local r, f = "", (b:find(x) - 1)
+        for i = 6, 1, -1 do
+            r = r .. (f % 2 ^ i - f % 2 ^ (i - 1) > 0 and "1" or "0")
         end
-    ))
+        return r
+    end):gsub("%d%d%d?%d?%d?%d?%d?%d?", function(x)
+        if (#x ~= 8) then
+            return ""
+        end
+        local c = 0
+        for i = 1, 8 do
+            c = c + (x:sub(i, i) == "1" and 2 ^ (8 - i) or 0)
+        end
+        return char(c)
+    end))
 end
 
 return baseLib

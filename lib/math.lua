@@ -89,7 +89,7 @@ function mathLib.isEven(value)
     end
 end
 
---Returns a boolean if value is prime number
+-- Returns a boolean if value is prime number
 ---@param value number
 ---@return boolean
 function mathLib.isPrime(value)

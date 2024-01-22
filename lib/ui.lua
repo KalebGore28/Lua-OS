@@ -6,95 +6,152 @@ local control = function()
             -- Boolean properties
             AllowDrop = false,
             Anchor = false,
-            AutoSize = false,--changeable
+            AutoSize = false, -- changeable
             CanFocus = false,
-            Enabled = true,--changeable
-            Focused = false,--changeable
+            Enabled = true, -- changeable
+            Focused = false, -- changeable
             HasChildren = false,
             TabStop = false,
-            Visible = true,--changeable
+            Visible = true, -- changeable
 
             -- Other properties
-            BackColor = {0,0,0,255},--changeable
-            ForeColor = {255,255,255,255},--changeable
+            BackColor = {0, 0, 0, 255}, -- changeable
+            ForeColor = {255, 255, 255, 255}, -- changeable
             Events = {},
-            Size = { Length = 0, Width = 0},
-            MaximumSize = { Length = 0, Width = 0},
-            MinimumSize = { Length = 0, Width = 0},
-            Padding = { Left = 0, Right = 0, Top = 0, Bottom = 0},
-            Margin = { Left = 0, Right = 0, Top = 0, Botton = 0},
+            Size = {
+                Length = 0,
+                Width = 0
+            },
+            MaximumSize = {
+                Length = 0,
+                Width = 0
+            },
+            MinimumSize = {
+                Length = 0,
+                Width = 0
+            },
+            Padding = {
+                Left = 0,
+                Right = 0,
+                Top = 0,
+                Bottom = 0
+            },
+            Margin = {
+                Left = 0,
+                Right = 0,
+                Top = 0,
+                Botton = 0
+            },
             BorderStyle = {
                 None = false,
                 Bracket = false,
                 Solid = true,
                 Dashed = false,
-                Dotted = false,
+                Dotted = false
             },
             Parent = nil,
             TabIndex = 0,
             Text = "",
             Name = "",
-            Location = { X = 0, Y = 0},
+            Location = {
+                X = 0,
+                Y = 0
+            }
         },
         events = {
-            AutoSizeChanged = function()end,
-            BackColorChanged = function()end,
-            ForeColorChanged = function()end,
-            EnabledChanged = function()end,
-            VisibleChanged = function()end,
-            MarginChanged = function()end,
-            PaddingChanged = function()end,
-            ParentChanged = function()end,
-            SizeChanged = function()end,
-            TabIndexChanged = function()end,
-            TabStopChanged = function()end,
-            TextChanged = function()end,
-            GotFocus = function()end,
-            LostFocus = function()end,
-            KeyDown = function()end,
-            KeyPress = function()end,
-            KeyUp = function()end,
-            MouseClick = function()end,
-            MouseDoubleClick = function()end,
-            MouseDown = function()end,
-            MouseEnter = function()end,
-            MouseHover = function()end,
-            MouseLeave = function()end,
-            MouseMove = function()end,
-            MouseUp = function()end,
-            MouseWheel = function()end,
+            AutoSizeChanged = function()
+            end,
+            BackColorChanged = function()
+            end,
+            ForeColorChanged = function()
+            end,
+            EnabledChanged = function()
+            end,
+            VisibleChanged = function()
+            end,
+            MarginChanged = function()
+            end,
+            PaddingChanged = function()
+            end,
+            ParentChanged = function()
+            end,
+            SizeChanged = function()
+            end,
+            TabIndexChanged = function()
+            end,
+            TabStopChanged = function()
+            end,
+            TextChanged = function()
+            end,
+            GotFocus = function()
+            end,
+            LostFocus = function()
+            end,
+            KeyDown = function()
+            end,
+            KeyPress = function()
+            end,
+            KeyUp = function()
+            end,
+            MouseClick = function()
+            end,
+            MouseDoubleClick = function()
+            end,
+            MouseDown = function()
+            end,
+            MouseEnter = function()
+            end,
+            MouseHover = function()
+            end,
+            MouseLeave = function()
+            end,
+            MouseMove = function()
+            end,
+            MouseUp = function()
+            end,
+            MouseWheel = function()
+            end
         },
         methods = {
-            Contains = function()end,
-            Focus = function()end,
-            Hide = function()end,
-            Show = function()end,
-            ResetText = function()end,
-            ResetForeColor = function()end,
-            ResetBackColor = function()end,
-            Select = function()end,
-            ToString = function()end,
+            Contains = function()
+            end,
+            Focus = function()
+            end,
+            Hide = function()
+            end,
+            Show = function()
+            end,
+            ResetText = function()
+            end,
+            ResetForeColor = function()
+            end,
+            ResetBackColor = function()
+            end,
+            Select = function()
+            end,
+            ToString = function()
+            end
         }
     }
     local meta = {
         __newindex = function(self, key, value)
             if rawget(self, "properties")[key] ~= nil then
                 if type(rawget(self, "properties")[key]) == type(value) then
-                    rawset(rawget(self,"properties"), key, value)
+                    rawset(rawget(self, "properties"), key, value)
                 else
                     print("Type mismatch")
                 end
             end
             if rawget(self, "events")[key] ~= nil then
                 if type(value) == "function" then
-                    rawset(rawget(self,"events"), key, value)
+                    rawset(rawget(self, "events"), key, value)
                 else
                     print("Event must be a function")
                 end
             end
             if rawget(self, "methods")[key] ~= nil then
                 if type(value) == "function" then
-                    rawset(rawget(self,"methods"), key, value)
+                    rawset(rawget(self, "methods"), key, value)
                 else
                     print("Method must be a function")
                 end
@@ -145,7 +202,7 @@ local control = function()
             else
                 return nil
             end
-        end,
+        end
     }
     setmetatable(control, meta)
     return control
@@ -163,47 +220,51 @@ end
 function ui.button(name, x, y, text, func, foreColor, backColor)
     local button = control()
     button.Name = name or "button"
-    button.Location = {X = x or 0, Y = y or 0}
+    button.Location = {
+        X = x or 0,
+        Y = y or 0
+    }
     button.Text = text or ""
-    button.ForeColor = foreColor or {255,255,255,255}
-    button.BackColor = backColor or {0,0,0,255}
+    button.ForeColor = foreColor or {255, 255, 255, 255}
+    button.BackColor = backColor or {0, 0, 0, 255}
 
     -- Control Methods
-        button.Contains = function(control)
-            if type(control) == "table" then
-                if control.Parent == button then
-                    return true
-                end
+    button.Contains = function(control)
+        if type(control) == "table" then
+            if control.Parent == button then
+                return true
             end
-            return false
         end
-        button.Focus = function()
-            button.Focused = true
-        end
-        button.Hide = function()
-            button.Visible = false
-        end
-        button.Show = function()
-            button.Visible = true
-        end
-        button.ResetText = function()
-            button.Text = ""
-        end
-        button.ResetForeColor = function()
-            button.ForeColor = {255,255,255,255}
-        end
-        button.ResetBackColor = function()
-            button.BackColor = {0,0,0,255}
-        end
-        button.Select = function()
-            func()
-        end
-        button.ToString = function()
-            return tostring(button)
-        end
+        return false
+    end
+    button.Focus = function()
+        button.Focused = true
+    end
+    button.Hide = function()
+        button.Visible = false
+    end
+    button.Show = function()
+        button.Visible = true
+    end
+    button.ResetText = function()
+        button.Text = ""
+    end
+    button.ResetForeColor = function()
+        button.ForeColor = {255, 255, 255, 255}
+    end
+    button.ResetBackColor = function()
+        button.BackColor = {0, 0, 0, 255}
+    end
+    button.Select = function()
+        func()
+    end
+    button.ToString = function()
+        return tostring(button)
+    end
 
     -- Control Specific Properties
-    button.Func = func or function()end
+    button.Func = func or function()
+    end
 
     --- Button's metatable
     local meta = getmetatable(button)

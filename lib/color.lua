@@ -1,9 +1,7 @@
 local colorLib = {}
 
 -- Local Functions --
-local concat, insert, lower, floor, max, min =
-    table.concat, table.insert, string.lower,
-    math.floor, math.max, math.min
+local concat, insert, lower, floor, max, min = table.concat, table.insert, string.lower, math.floor, math.max, math.min
 ---------------------
 
 --- Creates a new color struct
@@ -17,7 +15,12 @@ function colorLib.new(color)
 
     --- Value checking
     if type(color) ~= "table" then
-        color = {r = 0, g = 0, b = 0, a = 255}
+        color = {
+            r = 0,
+            g = 0,
+            b = 0,
+            a = 255
+        }
     end
     color.r = color.r or color[1] or 0
     color.g = color.g or color[2] or 0
@@ -184,10 +187,7 @@ function colorLib.new(color)
     ---@param hsva number[]|table {0,0,0,1} or {.h=0,.s=0,.v=0,.a=1} (0-1)
     function color.setHSV(self, hsva)
         local r, g, b
-        local h, s, v, a =
-            (hsva.h or hsva[1] or 0) / 360,
-            hsva.s or hsva[2] or 0,
-            hsva.v or hsva[3] or 0,
+        local h, s, v, a = (hsva.h or hsva[1] or 0) / 360, hsva.s or hsva[2] or 0, hsva.v or hsva[3] or 0,
             hsva.a or hsva[4] or 1
         local i = floor(h * 6)
         local f = h * 6 - i
@@ -224,10 +224,7 @@ function colorLib.new(color)
     ---@param hsla number[]|table {0,0,0,1} or {.h=0,.s=0,.l=0,.a=1} (0-1)
     function color.setHSL(self, hsla)
         local r, g, b
-        local h, s, l, a =
-            (hsla.h or hsla[1] or 0) / 360,
-            hsla.s or hsla[2] or 0,
-            hsla.l or hsla[3] or 0,
+        local h, s, l, a = (hsla.h or hsla[1] or 0) / 360, hsla.s or hsla[2] or 0, hsla.l or hsla[3] or 0,
             hsla.a or hsla[4] or 1
         if s == 0 then
             r, g, b = l, l, l -- achromatic
@@ -271,12 +268,8 @@ function colorLib.new(color)
     ---@param self table
     ---@param cmyka number[]|table {0,0,0,0,1} or {.c=0,.m=0,.y=0,.k=0,.a=1} (0-1)
     function color.setCMYK(self, cmyka)
-        local c, m, y, k, a =
-            cmyka.c or cmyka[1] or 0,
-            cmyka.m or cmyka[2] or 0,
-            cmyka.y or cmyka[3] or 0,
-            cmyka.k or cmyka[4] or 0,
-            cmyka.a or cmyka[5] or 1
+        local c, m, y, k, a = cmyka.c or cmyka[1] or 0, cmyka.m or cmyka[2] or 0, cmyka.y or cmyka[3] or 0,
+            cmyka.k or cmyka[4] or 0, cmyka.a or cmyka[5] or 1
         self.r = floor((1 - c) * (1 - k) * 255)
         self.g = floor((1 - m) * (1 - k) * 255)
         self.b = floor((1 - y) * (1 - k) * 255)

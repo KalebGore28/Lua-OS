@@ -3,8 +3,7 @@ local internetLib = {
 }
 
 -- Local Functions --
-local getPCIDevices, concat =
-    computer.getPCIDevices, table.concat
+local getPCIDevices, concat = computer.getPCIDevices, table.concat
 ---------------------
 -- Renames all internet cards.
 local renameIntcards = function(self)
@@ -67,14 +66,11 @@ end
 ---@param other string
 ---@return boolean, string
 function internetLib.request(self, url, cmd, other)
-    local stat, data =
-        pcall(
-        function()
-            local req = self.intcard:request(url, cmd, other)
-            local _, data = req:await()
-            return data
-        end
-    )
+    local stat, data = pcall(function()
+        local req = self.intcard:request(url, cmd, other)
+        local _, data = req:await()
+        return data
+    end)
     return stat, data
 end
 
