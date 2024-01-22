@@ -1,4 +1,10 @@
-local stringLib = string
+local stringLib = {}
+
+-- Copy all functions from string to stringLib
+for k, v in pairs(string) do
+    stringLib[k] = v
+end
+
 
 -- Local Functions --
 local floor, concat =

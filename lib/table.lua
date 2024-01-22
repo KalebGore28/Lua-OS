@@ -1,4 +1,9 @@
-local tableLib = table
+local tableLib = {}
+
+-- Copy all functions from table to tableLib
+for k, v in pairs(table) do
+    tableLib[k] = v
+end
 
 -- Local Functions --
 local concat, gsub, insert =
