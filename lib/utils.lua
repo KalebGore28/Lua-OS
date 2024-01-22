@@ -4,10 +4,10 @@ local utilLib = {}
 ---@param func function The function to apply to each element.
 ---@param iterable table The iterable to apply the function to.
 ---@return table The table containing the results of applying the function to each element.
-function utilLib.map(func, iterable, ...)
+function utilLib.map(func, iterable)
     local result = {}
     for i, v in ipairs(iterable) do
-        result[i] = func(v, ...)
+        result[i] = func(v)
     end
     return result
 end
@@ -67,7 +67,5 @@ function utilLib.wagnerFischer(a, b)
     end
     return matrix[len_a][len_b]
 end
-
-
 
 return utilLib

@@ -26,7 +26,7 @@ _G.string = require("string")
 
 -- Global tables
 _G.os = {
-    clock = function()
+    time = function()
         return computer.millis() / 1000
     end
 }

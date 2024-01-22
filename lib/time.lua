@@ -75,7 +75,7 @@ end
 ---@return table The timer object
 function timeLib.elapsedTime()
     local timer = {
-        start = os.time(),
+        start = os.time()
     }
     local meta = {
         __call = function()
@@ -84,6 +84,55 @@ function timeLib.elapsedTime()
     }
     setmetatable(timer, meta)
     return timer
+end
+
+--- Returns the system uptime in days, hours, minutes, and seconds.
+---@return table The system uptime in days, hours, minutes, and seconds.
+function timeLib.uptime()
+    local uptime = {
+        days = 0,
+        hours = 0,
+        minutes = 0,
+        seconds = 0,
+    }
+    local meta = {
+        __call = function()
+            local current = os.time()
+            uptime.seconds = current % 60
+            uptime.minutes = math.floor(current / 60) % 60
+            uptime.hours = math.floor((current / 60) / 60) % 24
+            uptime.days = math.floor(((current / 60) / 60) / 24) % 24
+            return uptime
+        end,
+        __tostring = function()
+            return string.format("Uptime: %01d:%02d:%02d:%02d", uptime.days, uptime.hours, uptime.minutes, uptime.seconds)
+        end
+    }
+    setmetatable(uptime, meta)
+    return uptime
+end
+
+function timeLib.systemClock()
+    local clock = {
+        datetime = {
+            month = 0,
+            day = 0,
+            year = 0,
+            hour = 0,
+            minute = 0,
+            second = 0,
+            datesecs = 0,
+            weekday = 0,
+            yearday = 0,
+            timezone = "",
+            offset = 0,
+            monthname = "",
+            dayname = "",
+            date = "",
+            time24 = "",
+            time12 = ""
+        }
+    }
 end
 
 return timeLib
