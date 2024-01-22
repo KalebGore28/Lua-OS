@@ -1,14 +1,13 @@
-local utils = {}
-
+local utilLib = {}
 
 --- Applies a function to each element in an iterable and returns a new table with the results.
 ---@param func function The function to apply to each element.
 ---@param iterable table The iterable to apply the function to.
 ---@return table The table containing the results of applying the function to each element.
-function utils.map(func, iterable)
+function utilLib.map(func, iterable, ...)
     local result = {}
     for i, v in ipairs(iterable) do
-        result[i] = func(v)
+        result[i] = func(v, ...)
     end
     return result
 end
@@ -17,7 +16,7 @@ end
 --- @param func function The function used to filter the elements.
 --- @param iterable table The iterable to be filtered.
 --- @return table The filtered elements.
-function utils.filter(func, iterable)
+function utilLib.filter(func, iterable)
     local result = {}
     for i, v in ipairs(iterable) do
         if func(v) then
@@ -32,7 +31,7 @@ end
 --- @param iterable table The iterable to be reduced.
 --- @param initial any The initial value for the reduction.
 --- @return any The final result of the reduction.
-function utils.reduce(func, iterable, initial)
+function utilLib.reduce(func, iterable, initial)
     local result = initial
     for i, v in ipairs(iterable) do
         result = func(result, v)
@@ -46,7 +45,7 @@ end
 ---@param a (string): The first string.
 ---@param b (string): The second string.
 ---@return (number): The minimum edit distance between the two strings.
-function utils.wagnerFischer(a, b)
+function utilLib.wagnerFischer(a, b)
     local matrix = {}
     local len_a = #a
     local len_b = #b
@@ -71,4 +70,4 @@ end
 
 
 
-return utils
+return utilLib

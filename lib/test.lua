@@ -1,6 +1,4 @@
-local stringLib = require('string')
-print(stringLib)
-local utilLib = require('utils')
+local utilLib = require('/lib/utils')
 
 --- Reads a file line by line and adds each line to a table.
 ---@param filename string The name of the file to read.
@@ -15,3 +13,14 @@ end
 
 -- Use the function
 local words = readWords('words_alpha.txt')
+
+--- Returns the top 5 most likely words based on the minimum edit distance using the Wagner-Fischer algorithm utilLib.wagnerFischer
+
+local mappedWords = utilLib.map(utilLib.wagnerFischer, words, 'herro')
+
+
+
+for i, v, m in pairs(mappedWords) do
+    print(i, v, m)
+end
+
