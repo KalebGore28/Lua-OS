@@ -7,4 +7,3 @@ while true do
     print(uptime())
 end
 
-
