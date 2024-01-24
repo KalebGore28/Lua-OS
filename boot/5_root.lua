@@ -22,7 +22,7 @@ local mstop = 0
 while true do
     -- print(mstop - mstart)
     -- mstart = computer.millis()
-    eventLib:handleEvent(0.25)
+    eventLib:handleEvent(1)
     filesystemLib:autodetect()
     internetLib:autodetect()
     networkLib:autodetect()

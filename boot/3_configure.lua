@@ -1,4 +1,5 @@
-local lines = string.split(computer.getEEPROM(), "\n")
+local stringLib = require("string")
+local lines = stringLib.split(computer.getEEPROM(), "\n")
 
 -- Check if the bootloader is already configured (If this is first boot)
 if lines[10] ~= "--- Root UUID ------------------------------" then
