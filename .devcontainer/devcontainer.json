@@ -1,0 +1,19 @@
+// For format details, see https://aka.ms/devcontainer.json. For config options, see the
+// README at: https://github.com/devcontainers/templates/tree/main/src/debian
+{
+	"name": "Custom Bun Dev Container",
+	// Or use a Dockerfile or Docker Compose file. More info: https://containers.dev/guide/dockerfile
+	"build": {
+		"dockerfile": "Dockerfile"
+	},
+	"customizations": {
+		"vscode": {
+			"extensions": [
+				"formulahendry.code-runner",
+				"hbenl.vscode-test-explorer",
+				"lej.vscode-lua-test-adapter"
+			]
+		}
+	},
+	"postCreateCommand": "curl -O https://raw.githubusercontent.com/bluebird75/luaunit/master/luaunit.lua -k"
+}
