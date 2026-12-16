@@ -197,14 +197,17 @@ end
 ---@param dev table
 ---@param from string the sending card's address
 ---@param port number
-function networkLib.receive(self, dev, from, port, kind, a, b, ...)
-    if port ~= self.PORT then
-        return
-    end
+function networkLib.receive(self, dev, from, port, ...)
     local card = cardOf(self, dev)
     if not card then
         return
     end
+    if port ~= self.PORT then
+        -- Any other port is a program's (UDP, see lib/socket.lua).
+        require("socket"):receiveUdp(card, from, port, ...)
+        return
+    end
+    local kind, a, b = ...
     -- Anything heard from a known neighbour shows it is still there.
     for _, n in ipairs(self.neighbours) do
         if n.address == from then
@@ -226,6 +229,8 @@ function networkLib.receive(self, dev, from, port, kind, a, b, ...)
         pcall(card.object.send, card.object, from, self.PORT, "echo-reply", a, b)
     elseif kind == "echo-reply" then
         replies[tostring(a) .. ":" .. tostring(b)] = millis()
+    elseif kind == "tcp" then
+        require("socket"):receiveTcp(card, from, a, b, select(4, ...))
     end
 end
 
@@ -233,6 +238,79 @@ end
 --- for it with self:neighbour(name).
 function networkLib.query(self, name)
     broadcastAll(self, "who-has", name, self:hostname())
+end
+
+-- How long to wait for an answer to a name lookup, in seconds.
+networkLib.RESOLVE_TIMEOUT = 2
+
+--- Finds where `name` is: this computer, a card address, a name from
+--- /etc/hosts, or a computer on the network (asked with a broadcast, waiting
+--- with `tick` until one answers). `tick` waits a little and returns false
+--- to give up (Ctrl+C).
+---@param name string
+---@param tick function
+---@return string|nil address, table|string|nil card to use (nil for any) or the error
+function networkLib.resolve(self, name, tick)
+    local lower = name:lower()
+    if lower == "localhost" or lower == self:hostname():lower() then
+        local own = self.netcards[1]
+        return own and own.address or "localhost", nil
+    end
+    if self.isAddress(name) then
+        return name:upper(), nil
+    end
+    local listed = self:hostsFile(name)
+    if listed then
+        return listed:upper(), nil
+    end
+    local known = self:neighbour(name)
+    if known and millis() - known.updated < self.REACHABLE_MS then
+        return known.address, known.card
+    end
+    if #self.netcards == 0 then
+        return nil, "Temporary failure in name resolution"
+    end
+
+    -- Ask the network, and wait for an answer newer than the question.
+    local asked = millis()
+    self:query(name)
+    while millis() - asked < self.RESOLVE_TIMEOUT * 1000 do
+        if not tick() then
+            return nil, "interrupted"
+        end
+        local found = self:neighbour(name)
+        if found and found.updated >= asked then
+            return found.address, found.card
+        end
+    end
+    -- Nobody answered: an old entry is still worth a try, as on Linux.
+    if known then
+        return known.address, known.card
+    end
+    return nil, "Name or service not known"
+end
+
+--- The name of the computer at `address`, if it is known.
+function networkLib.nameOf(self, address)
+    if address == "localhost" or self:isLocal(address) then
+        return self:hostname()
+    end
+    for _, n in ipairs(self.neighbours) do
+        if n.address == address then
+            return n.name
+        end
+    end
+    return nil
+end
+
+--- The card named `name` (like "eth0"), or nil.
+function networkLib.card(self, name)
+    for _, card in ipairs(self.netcards) do
+        if card.dev.name == name then
+            return card
+        end
+    end
+    return nil
 end
 
 --- True if `text` looks like a card address (a 32-digit hex UUID).

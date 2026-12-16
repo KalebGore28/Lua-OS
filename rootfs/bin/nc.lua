@@ -1,0 +1,294 @@
+-- bin/nc.lua
+-- nc [-uvz] [-w TIMEOUT] HOST PORT    connect to a port on another computer
+-- nc -l [-ukv] [-p] PORT              wait for one to connect
+-- Netcat, like OpenBSD's nc (Arch's openbsd-netcat).
+--
+-- Lines you type are sent when you press Enter; what arrives is printed.
+-- Ctrl+D on an empty line closes the connection, Ctrl+C stops nc.
+--
+-- Without -u it makes a TCP-like connection (see lib/socket.lua): a port
+-- nothing listens on is refused, and either side closing ends it. With -u it
+-- uses FicsIt-Networks' own ports directly, so it can also talk to plain FIN
+-- scripts that send on a port. Those ports have no source port, so both
+-- sides use PORT, and two nc -u on one computer can't share a port.
+local command = require("command")
+local network = require("network")
+local socket = require("socket")
+
+local nc = command("nc", "Read and write data across the network.",
+    "Connect: nc HOST PORT. Listen: nc -l PORT. Type lines to send them; Ctrl+D on an empty line closes the " ..
+    "connection. HOST is a host name, a name from /etc/hosts or a card address.")
+nc:argument("destination", "The computer to connect to (with -l: the port)."):args("?")
+nc:argument("port", "The port to connect to."):args("?")
+nc:flag("-l --listen", "Listen for an incoming connection instead of connecting.")
+nc:flag("-k --keep-open", "With -l: after a connection ends, wait for another.")
+nc:flag("-u --udp", "Use UDP (FicsIt-Networks' own ports) instead of TCP.")
+nc:flag("-v --verbose", "Say what is happening.")
+nc:flag("-z --zero", "Only check that something listens on PORT, send nothing.")
+nc:option("-p --source-port", "With -l: the port to listen on."):argname("<port>")
+nc:option("-w --timeout", "Give up connecting after TIMEOUT seconds (default 10)."):argname("<timeout>"):convert(
+    tonumber)
+
+local DEFAULT_TIMEOUT = 10
+local millis = computer.millis
+
+local function parsePort(shell, text)
+    local port = tonumber(text)
+    if not socket.validPort(port) then
+        shell.print("nc: port number invalid: " .. tostring(text))
+        return nil
+    end
+    return port
+end
+
+--- How to show where a connection came from: its host name if known.
+local function nameOf(address)
+    return network:nameOf(address) or address
+end
+
+--- Prints text that may hold several lines, keeping an unfinished last line
+--- in `partial` until the rest arrives. Returns the new partial line.
+local function printText(shell, partial, text)
+    text = partial .. text
+    for line in text:gmatch("([^\n]*)\n") do
+        shell.print(line)
+    end
+    return text:match("([^\n]*)$")
+end
+
+--- Passes typed lines to the connection and prints what arrives, until
+--- either side closes it. Returns an exit status, or nil to carry on.
+local function chat(shell, conn)
+    local partial = ""
+    while true do
+        local data = conn:receive()
+        while data do
+            partial = printText(shell, partial, data)
+            data = conn:receive()
+        end
+        if conn.state ~= "open" then
+            break
+        end
+        local line, eof = shell.readLine()
+        while line do
+            local ok, err = conn:send(line .. "\n")
+            if not ok then
+                shell.print("nc: write failed: " .. tostring(err))
+                break
+            end
+            line, eof = shell.readLine()
+        end
+        if eof then
+            conn:close()
+            break
+        end
+        if not shell.tick() then
+            conn:close()
+            return command.INTERRUPTED
+        end
+    end
+    if partial ~= "" then
+        shell.print(partial)
+    end
+    if conn.state == "reset" then
+        shell.print("nc: Connection reset by peer")
+        return command.FAILURE
+    end
+end
+
+--- Joins the values of a UDP message for printing.
+local function udpText(message)
+    local parts = {}
+    for i = 1, message.n do
+        parts[i] = tostring(message[i])
+    end
+    return table.concat(parts, "\t")
+end
+
+--- UDP: sends typed lines to `peer` (once known) and prints what arrives.
+--- When listening, the first computer to send becomes the peer.
+local function udpChat(shell, opts, sock, peer, port)
+    while true do
+        local message = sock:receive()
+        while message do
+            if not peer then
+                peer = message.from
+                if opts.verbose then
+                    shell.print("Connection received on " .. nameOf(peer) .. " " .. port)
+                end
+            end
+            if message.from == peer or opts.listen then
+                local text = udpText(message)
+                shell.print((text:gsub("\n$", "")))
+            end
+            message = sock:receive()
+        end
+        local line, eof = shell.readLine()
+        while line do
+            if peer then
+                local ok, err = sock:sendto(peer, port, line)
+                if not ok then
+                    shell.print("nc: write failed: " .. tostring(err))
+                end
+            end
+            line, eof = shell.readLine()
+        end
+        if eof then
+            return
+        end
+        if not shell.tick() then
+            return command.INTERRUPTED
+        end
+    end
+end
+
+local function listen(shell, opts, port)
+    if opts.udp then
+        local sock, err = socket.udp(port)
+        if not sock then
+            shell.print("nc: " .. err)
+            return command.FAILURE
+        end
+        if opts.verbose then
+            shell.print("Bound on 0.0.0.0 " .. port)
+        end
+        local ok, status = pcall(udpChat, shell, opts, sock, nil, port)
+        sock:close()
+        if not ok then
+            error(status, 0)
+        end
+        return status
+    end
+
+    local server, err = socket.listen(port)
+    if not server then
+        shell.print("nc: " .. err)
+        return command.FAILURE
+    end
+    local ok, status = pcall(function()
+        repeat
+            if opts.verbose then
+                shell.print("Listening on 0.0.0.0 " .. port)
+            end
+            local conn = server:accept()
+            while not conn do
+                if not shell.tick() then
+                    return command.INTERRUPTED
+                end
+                conn = server:accept()
+            end
+            if opts.verbose then
+                shell.print("Connection received on " .. nameOf(conn.address) .. " " .. conn.remote_port)
+            end
+            local result = chat(shell, conn)
+            if result == command.INTERRUPTED or not opts.keep_open then
+                return result
+            end
+        until false
+    end)
+    server:close()
+    if not ok then
+        error(status, 0)
+    end
+    return status
+end
+
+local function connect(shell, opts, host, port)
+    local address, card = network:resolve(host, shell.tick)
+    if not address then
+        if card == "interrupted" then
+            return command.INTERRUPTED
+        end
+        shell.print("nc: getaddrinfo for host \"" .. host .. "\" port " .. port .. ": " .. card)
+        return command.FAILURE
+    end
+    local proto = opts.udp and "udp" or "tcp"
+
+    if opts.udp then
+        local sock, err = socket.udp(port, card)
+        if not sock then
+            shell.print("nc: " .. err)
+            return command.FAILURE
+        end
+        if opts.verbose or opts.zero then
+            shell.print("Connection to " .. host .. " " .. port .. " port [udp/*] succeeded!")
+        end
+        if opts.zero then
+            sock:close()
+            return
+        end
+        local ok, status = pcall(udpChat, shell, opts, sock, address, port)
+        sock:close()
+        if not ok then
+            error(status, 0)
+        end
+        return status
+    end
+
+    local conn, err = socket.connect(address, port, card)
+    if not conn then
+        shell.print(("nc: connect to %s port %d (%s) failed: %s"):format(host, port, proto, err))
+        return command.FAILURE
+    end
+    local deadline = millis() + (opts.timeout or DEFAULT_TIMEOUT) * 1000
+    while conn.state == "connecting" do
+        if not shell.tick() then
+            conn:close()
+            return command.INTERRUPTED
+        end
+        if millis() >= deadline then
+            conn:close()
+            shell.print(("nc: connect to %s port %d (%s) failed: Connection timed out"):format(host, port, proto))
+            return command.FAILURE
+        end
+    end
+    if conn.state ~= "open" then
+        shell.print(("nc: connect to %s port %d (%s) failed: Connection refused"):format(host, port, proto))
+        return command.FAILURE
+    end
+    if opts.verbose or opts.zero then
+        shell.print("Connection to " .. host .. " " .. port .. " port [tcp/*] succeeded!")
+    end
+    if opts.zero then
+        conn:close()
+        return
+    end
+    local ok, status = pcall(chat, shell, conn)
+    if conn.state == "open" or conn.state == "connecting" then
+        conn:close()
+    end
+    if not ok then
+        error(status, 0)
+    end
+    return status
+end
+
+function nc.run(opts, shell)
+    if opts.timeout and opts.timeout <= 0 then
+        shell.print("nc: timeout invalid: " .. tostring(opts.timeout))
+        return command.FAILURE
+    end
+    if opts.listen then
+        local text = opts.source_port or opts.port or opts.destination
+        if not text then
+            shell.print("nc: missing port number")
+            return command.FAILURE
+        end
+        local port = parsePort(shell, text)
+        if not port then
+            return command.FAILURE
+        end
+        return listen(shell, opts, port)
+    end
+    if not opts.destination or not opts.port then
+        shell.print(nc:get_usage())
+        return command.FAILURE
+    end
+    local port = parsePort(shell, opts.port)
+    if not port then
+        return command.FAILURE
+    end
+    return connect(shell, opts, opts.destination, port)
+end
+
+return nc

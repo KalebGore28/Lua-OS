@@ -26,6 +26,12 @@
 --   shell.width             the screen width in characters
 --   shell.tick()            wait one tick; false if Ctrl+C was pressed
 --   shell.sleep(seconds)    wait; false if Ctrl+C was pressed
+--   shell.readLine()        a line the user typed (and pressed Enter on), or
+--                           nil if none is waiting; nil, true after Ctrl+D on
+--                           an empty line (end of input). Doesn't wait: call
+--                           it between shell.tick()s. Until a command first
+--                           calls it, typing while it runs is kept for the
+--                           next prompt instead.
 --   shell.fullscreen()      take the whole screen, like a terminal's
 --                           alternate screen; returns the screen (setText,
 --                           fill, getSize, flush)
@@ -49,7 +55,7 @@ local KEY_PAGEUP, KEY_PAGEDOWN, KEY_END, KEY_HOME = 33, 34, 35, 36
 -- The modifiers argument of a key event is a bit field: 1 left mouse,
 -- 2 right mouse, 4 Ctrl, 8 Shift, 16 Alt, 32 Cmd.
 local MOD_CTRL, MOD_SHIFT = 4, 8
-local KEY_C = 67
+local KEY_C, KEY_D = 67, 68
 
 --- True if `bit` is set in a key event's modifiers.
 local function held(modifiers, bit)
@@ -232,6 +238,9 @@ return function(process)
     local raw = nil -- events for a full-screen program, or nil when the shell has the screen
     local running = false -- a command is running
     local interrupted = false -- Ctrl+C was pressed while it ran
+    local reading = false -- the running command reads typed lines (shell.readLine)
+    local stdin = {} -- lines typed for it, oldest first
+    local stdin_eof = false -- Ctrl+D was pressed on an empty line
 
     local shell = {
         width = width,
@@ -428,7 +437,7 @@ return function(process)
             end
             error(path .. " doesn't return a command")
         end)
-        running = false
+        running, reading, stdin, stdin_eof = false, false, {}, false
         if raw then
             -- The program ended (or crashed) without giving the screen back.
             raw, dirty = nil, true
@@ -698,6 +707,20 @@ return function(process)
             onInterrupt()
             return
         end
+        if running and reading and key == KEY_ENTER then
+            -- The line goes to the command, and stays on the screen like a
+            -- terminal's echo.
+            shell.print(input)
+            insert(stdin, input)
+            input = ""
+            scroll = 0
+            dirty = true
+            return
+        end
+        if running and reading and key == KEY_D and held(modifiers, MOD_CTRL) and input == "" then
+            stdin_eof = true -- Ctrl+D: end of input
+            return
+        end
         if running and key ~= KEY_BACKSPACE then
             -- While a command runs, only typing ahead is allowed.
             return
@@ -819,6 +842,18 @@ return function(process)
             end
         end
         return remove(raw, 1)
+    end
+
+    function shell.readLine()
+        reading = true
+        if #stdin > 0 then
+            return remove(stdin, 1)
+        end
+        if stdin_eof then
+            stdin_eof = false
+            return nil, true
+        end
+        return nil, false
     end
 
     function shell.sleep(seconds)
