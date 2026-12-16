@@ -5,6 +5,7 @@
 -- Folders are walked here rather than with FIN's recursive remove, so -v
 -- and -i can name every file.
 local command = require("command")
+local files = require("files")
 
 local rm = command("rm", "Remove files or directories.",
     "By default rm does not remove directories: use -r for a directory and everything in it, or -d for an " ..
@@ -40,17 +41,8 @@ function rm.run(opts, shell)
     local status = 0
     local interactive = opts.i and not opts.force
 
-    --- Asks yes/no, like rm -i. False on anything but y or yes.
     local function ask(question)
-        shell.print(question)
-        while true do
-            local line, eof = shell.readLine()
-            if line then
-                return line:match("^%s*[yY]") ~= nil
-            elseif eof or not shell.tick() then
-                return false
-            end
-        end
+        return files.ask(shell, question)
     end
 
     local function fail(name, why)
