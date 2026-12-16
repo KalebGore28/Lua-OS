@@ -20,6 +20,14 @@
 --   OnKeyDown    char code, key code, modifiers    ("d" gives 68, 68, 0)
 --   OnKeyChar    character, modifiers              ("d", 0)
 --   OnKeyUp      char code, key code, modifiers
+--
+-- A GPU T2 sends the same key events. Its mouse events give a Vector2D
+-- position (.x, .y, in pixels) instead of x, y:
+--   OnMouseMove, OnMouseDown, OnMouseUp, OnMouseEnter, OnMouseLeave
+--                position, modifiers
+--   OnMouseWheel position, wheel delta, modifiers
+--
+-- Modifiers are bits: 1 left mouse, 2 right mouse, 4 Ctrl, 8 Shift, 16 Alt.
 
 local gpuLib = require("gpu")
 local log = require("log")

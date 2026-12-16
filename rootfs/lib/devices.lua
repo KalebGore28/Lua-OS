@@ -12,6 +12,9 @@
 --            kind = "VGA compatible controller",  -- shown by lspci
 --            label = "FicsIt GPU T1"},
 --       },
+--       -- A match can also give `type` (like "Build_GPU_T1_C") to take only
+--       -- objects of that type, as Linux matches PCI IDs: GPU T1 and T2
+--       -- cards are both FINComputerGPU.
 --       prefix = "gpu",                    -- devices are named gpu0, gpu1, ...
 --       letters = false,                   -- true: sda, sdb, ... instead
 --       probe = function(dev) end,         -- a device was found; return false, err to refuse it
@@ -215,7 +218,7 @@ function devices.scan(self, force)
     for _, driver in ipairs(self.drivers) do
         for _, match in ipairs(driver.match) do
             for _, object in ipairs(listBus(match.bus, match.class)) do
-                if not indexOf(present, object) then
+                if (not match.type or devices.typeName(object) == match.type) and not indexOf(present, object) then
                     insert(present, {object = object, driver = driver, match = match})
                 end
             end

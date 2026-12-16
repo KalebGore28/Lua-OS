@@ -17,7 +17,13 @@ local insert, remove, listen, ignore = table.insert, table.remove, event.listen,
 --   - a Screen Driver card in the computer case (a PCI device), and
 --   - an external screen (e.g. a Large Screen) connected by network cable.
 --
--- self.gpus:    {dev, object, screen = <screen entry>|nil, lessors = {}, currlessor}
+-- Each GPU driver passes `ops`, which hide how that GPU draws:
+--   ops.newBuffer(object)          a text buffer: getSize, setSize, fill, setText
+--   ops.present(object, buffer)    shows the buffer on the screen
+-- The GPU T1 has text buffers built in. The GPU T2 draws pixels, so its
+-- driver keeps a text grid and draws it (lib/modules/graphics/gpu_t2.lua).
+--
+-- self.gpus:    {dev, object, ops, screen = <screen entry>|nil, lessors = {}, currlessor}
 -- self.screens: {dev, object, gpu = <gpu entry>|nil}
 
 --- The entry in `list` whose object is `object`, and its index.
@@ -58,11 +64,19 @@ local function pair(self)
     end
 end
 
---- The first GPU that has a screen.
+--- The first GPU with a screen that can make a buffer: the GPU, the buffer.
 local function getGPU(self)
     for _, gpu in ipairs(self.gpus) do
         if gpu.screen then
-            return gpu
+            local ok, buffer = pcall(gpu.ops.newBuffer, gpu.object)
+            if ok and buffer then
+                return gpu, buffer
+            end
+            if not gpu.buffer_error then
+                -- Logged once per GPU, so a failing GPU doesn't flood the log.
+                gpu.buffer_error = true
+                log.warn("gpu", "No buffer from ", gpu.dev.name, ": ", buffer)
+            end
         end
     end
 end
@@ -70,11 +84,13 @@ end
 
 --- Driver API: a GPU was found.
 ---@param dev table the device from lib/devices.lua
-function gpuLib.addGPU(self, dev)
+---@param ops table newBuffer and present (see above)
+function gpuLib.addGPU(self, dev, ops)
     listen(dev.object)
     insert(self.gpus, {
         dev = dev,
         object = dev.object,
+        ops = ops,
         lessors = {}, -- screen owners, in the order they asked
         currlessor = nil -- index of the one shown on screen
     })
@@ -145,10 +161,11 @@ function gpuLib.buffer_flush(self)
             lessor.flushed = false
             -- A GPU pulled out of the case is only noticed at the next scan,
             -- so drawing to it can fail until then.
-            pcall(function()
-                gpu_table.object:setBuffer(lessor.buffer)
-                gpu_table.object:flush()
-            end)
+            local ok, err = pcall(gpu_table.ops.present, gpu_table.object, lessor.buffer)
+            if not ok and not gpu_table.present_error then
+                gpu_table.present_error = true
+                log.warn("gpu", "Could not draw on ", gpu_table.dev.name, ": ", err)
+            end
         end
     end
 end
@@ -160,14 +177,8 @@ end
 ---@return boolean
 ---@return string|table
 function gpuLib.add_lessor(self, owner)
-    local gpu_table = getGPU(self)
+    local gpu_table, buffer = getGPU(self)
     if gpu_table then
-        local stat, buffer = pcall(function()
-            return gpu_table.object:getBuffer()
-        end)
-        if not stat then
-            return false, "Error!"
-        end
         local w, h = buffer:getSize()
         buffer:fill(0, 0, w, h, "", {0, 0, 0, 0}, {0, 0, 0, 0})
         local new_table = {
