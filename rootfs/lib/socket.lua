@@ -42,6 +42,17 @@ local socket = {
 local insert, remove = table.insert, table.remove
 local next_ephemeral = socket.FIRST_EPHEMERAL
 
+--- The program opening a socket: the shell command running, or the
+--- process. {name, pid}, or nil outside any process.
+local function currentOwner()
+    local ok, processLib = pcall(require, "process")
+    local p = ok and processLib.current
+    if not p then
+        return nil
+    end
+    return p.job or {name = p.name, pid = p.pid}
+end
+
 --- True if `port` is a whole number from 1 to 65535.
 function socket.validPort(port)
     return type(port) == "number" and port % 1 == 0 and port >= 1 and port <= 65535
@@ -80,8 +91,9 @@ end
 local Connection = {}
 Connection.__index = Connection
 
-local function newConnection(card, address, remote_port, local_port, state)
+local function newConnection(card, address, remote_port, local_port, state, owner)
     local conn = setmetatable({
+        owner = owner,
         card = card,
         address = address,
         remote_port = remote_port,
@@ -149,7 +161,7 @@ function socket.connect(address, port, card)
     if not local_port then
         return nil, "Cannot assign requested address"
     end
-    local conn = newConnection(card, address, port, local_port, "connecting")
+    local conn = newConnection(card, address, port, local_port, "connecting", currentOwner())
     local ok, err = transmit(card, address, local_port, port, "syn")
     if not ok then
         forget(conn)
@@ -188,7 +200,7 @@ function socket.listen(port)
     if socket.listeners[port] then
         return nil, "Address already in use"
     end
-    local listener = setmetatable({port = port, pending = {}}, Listener)
+    local listener = setmetatable({port = port, pending = {}, owner = currentOwner()}, Listener)
     socket.listeners[port] = listener
     return listener
 end
@@ -209,7 +221,8 @@ function socket.receiveTcp(self, card, from, source, dest, flag, data)
             transmit(card, from, dest, source, "rst") -- Connection refused
             return
         end
-        insert(listener.pending, newConnection(card, from, source, dest, "open"))
+        -- The connection belongs to whoever listens, as with accept().
+        insert(listener.pending, newConnection(card, from, source, dest, "open", listener.owner))
         transmit(card, from, dest, source, "syn-ack")
     elseif not conn then
         if flag ~= "rst" and flag ~= "fin" then
@@ -267,6 +280,12 @@ function Udp.sendto(self, address, port, ...)
     return true
 end
 
+--- Remembers who this socket talks to, like connect() on a UDP socket:
+--- `ss` then shows it as established.
+function Udp.connect(self, address)
+    self.peer = address
+end
+
 --- The oldest message: {from = address, port = port, n = count, ...values},
 --- or nil.
 function Udp.receive(self)
@@ -298,7 +317,7 @@ function socket.udp(port, card)
             return nil, tostring(err)
         end
     end
-    local sock = setmetatable({port = port, card = card, inbox = {}}, Udp)
+    local sock = setmetatable({port = port, card = card, inbox = {}, owner = currentOwner()}, Udp)
     socket.udp_ports[port] = sock
     return sock
 end
@@ -312,6 +331,52 @@ function socket.receiveUdp(self, card, from, port, ...)
     local message = table.pack(...)
     message.from, message.port = from, port
     insert(sock.inbox, message)
+end
+
+---------------------------------------------------------------------------
+-- For ss and the shell
+
+--- Every socket, as {netid, state, socket, local_port, peer, peer_port,
+--- owner}. peer is nil for "any" (a listener, an unconnected UDP socket).
+function socket.list(self)
+    local list = {}
+    local states = {connecting = "SYN-SENT", open = "ESTAB"}
+    for port, listener in pairs(self.listeners) do
+        insert(list, {netid = "tcp", state = "LISTEN", socket = listener, local_port = port,
+                      owner = listener.owner})
+    end
+    for _, conn in pairs(self.connections) do
+        insert(list, {netid = "tcp", state = states[conn.state] or conn.state:upper(), socket = conn,
+                      local_port = conn.local_port, peer = conn.address, peer_port = conn.remote_port,
+                      owner = conn.owner, card = conn.card})
+    end
+    for port, sock in pairs(self.udp_ports) do
+        insert(list, {netid = "udp", state = sock.peer and "ESTAB" or "UNCONN", socket = sock, local_port = port,
+                      peer = sock.peer, peer_port = sock.peer and port, owner = sock.owner, card = sock.card})
+    end
+    table.sort(list, function(a, b)
+        if a.netid ~= b.netid then
+            return a.netid < b.netid
+        end
+        return a.local_port < b.local_port
+    end)
+    return list
+end
+
+--- Closes every socket `owner` opened (a finished command's).
+function socket.closeOwnedBy(self, owner)
+    if not owner then
+        return
+    end
+    local closing = {}
+    for _, entry in ipairs(self:list()) do
+        if entry.owner == owner then
+            insert(closing, entry.socket)
+        end
+    end
+    for _, sock in ipairs(closing) do
+        sock:close()
+    end
 end
 
 return socket

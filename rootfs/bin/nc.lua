@@ -4,7 +4,9 @@
 -- Netcat, like OpenBSD's nc (Arch's openbsd-netcat).
 --
 -- Lines you type are sent when you press Enter; what arrives is printed.
--- Ctrl+D on an empty line closes the connection, Ctrl+C stops nc.
+-- Ctrl+D on an empty line closes the connection, Ctrl+C stops nc. With -d
+-- it doesn't read the keyboard, so it can run in the background:
+-- nc -dl 1234 &
 --
 -- Without -u it makes a TCP-like connection (see lib/socket.lua): a port
 -- nothing listens on is refused, and either side closing ends it. With -u it
@@ -25,6 +27,7 @@ nc:flag("-k --keep-open", "With -l: after a connection ends, wait for another.")
 nc:flag("-u --udp", "Use UDP (FicsIt-Networks' own ports) instead of TCP.")
 nc:flag("-v --verbose", "Say what is happening.")
 nc:flag("-z --zero", "Only check that something listens on PORT, send nothing.")
+nc:flag("-d --no-stdin", "Don't read from the keyboard: only print what arrives. Use it to run nc in the background (&).")
 nc:option("-p --source-port", "With -l: the port to listen on."):argname("<port>")
 nc:option("-w --timeout", "Give up connecting after TIMEOUT seconds (default 10)."):argname("<timeout>"):convert(
     tonumber)
@@ -58,7 +61,7 @@ end
 
 --- Passes typed lines to the connection and prints what arrives, until
 --- either side closes it. Returns an exit status, or nil to carry on.
-local function chat(shell, conn)
+local function chat(shell, opts, conn)
     local partial = ""
     while true do
         local data = conn:receive()
@@ -69,7 +72,10 @@ local function chat(shell, conn)
         if conn.state ~= "open" then
             break
         end
-        local line, eof = shell.readLine()
+        local line, eof
+        if not opts.no_stdin then
+            line, eof = shell.readLine()
+        end
         while line do
             local ok, err = conn:send(line .. "\n")
             if not ok then
@@ -108,11 +114,15 @@ end
 --- UDP: sends typed lines to `peer` (once known) and prints what arrives.
 --- When listening, the first computer to send becomes the peer.
 local function udpChat(shell, opts, sock, peer, port)
+    if peer then
+        sock:connect(peer)
+    end
     while true do
         local message = sock:receive()
         while message do
             if not peer then
                 peer = message.from
+                sock:connect(peer)
                 if opts.verbose then
                     shell.print("Connection received on " .. nameOf(peer) .. " " .. port)
                 end
@@ -123,7 +133,10 @@ local function udpChat(shell, opts, sock, peer, port)
             end
             message = sock:receive()
         end
-        local line, eof = shell.readLine()
+        local line, eof
+        if not opts.no_stdin then
+            line, eof = shell.readLine()
+        end
         while line do
             if peer then
                 local ok, err = sock:sendto(peer, port, line)
@@ -180,7 +193,7 @@ local function listen(shell, opts, port)
             if opts.verbose then
                 shell.print("Connection received on " .. nameOf(conn.address) .. " " .. conn.remote_port)
             end
-            local result = chat(shell, conn)
+            local result = chat(shell, opts, conn)
             if result == command.INTERRUPTED or not opts.keep_open then
                 return result
             end
@@ -253,7 +266,7 @@ local function connect(shell, opts, host, port)
         conn:close()
         return
     end
-    local ok, status = pcall(chat, shell, conn)
+    local ok, status = pcall(chat, shell, opts, conn)
     if conn.state == "open" or conn.state == "connecting" then
         conn:close()
     end

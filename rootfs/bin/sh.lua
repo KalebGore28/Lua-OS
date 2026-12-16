@@ -8,6 +8,15 @@
 --   $NAME ${NAME} $?  shell variables ($? is the last exit status)
 --   ~  ~/path         at the start of a word: $HOME
 --
+-- Job control works like bash's:
+--   command &         runs it in the background: "[1] 5" (job number, PID)
+--   Ctrl+Z            stops the foreground command
+--   jobs [-lp]        lists background and stopped jobs
+--   fg [%N], bg [%N]  continue a job in the foreground or background
+--   kill [-9|-STOP|-CONT|-INT] %N|PID   ends (or stops, continues) a job
+-- A background job that reads the keyboard (or takes the full screen) stops
+-- until it is brought to the foreground, like SIGTTIN on Linux.
+--
 -- Commands are files in the folders listed in $PATH (just /bin for now),
 -- named <command>.lua. Most build one with /lib/command.lua (flags,
 -- --help and errors for free) and return it; the shell calls
@@ -55,7 +64,7 @@ local KEY_PAGEUP, KEY_PAGEDOWN, KEY_END, KEY_HOME = 33, 34, 35, 36
 -- The modifiers argument of a key event is a bit field: 1 left mouse,
 -- 2 right mouse, 4 Ctrl, 8 Shift, 16 Alt, 32 Cmd.
 local MOD_CTRL, MOD_SHIFT = 4, 8
-local KEY_C, KEY_D = 67, 68
+local KEY_C, KEY_D, KEY_Z = 67, 68, 90
 
 --- True if `bit` is set in a key event's modifiers.
 local function held(modifiers, bit)
@@ -236,11 +245,21 @@ return function(process)
     local scroll = 0 -- how many lines the view is scrolled up from the bottom
     local last_tab = false -- the last key was Tab (a second Tab lists the matches)
     local raw = nil -- events for a full-screen program, or nil when the shell has the screen
-    local running = false -- a command is running
-    local interrupted = false -- Ctrl+C was pressed while it ran
-    local reading = false -- the running command reads typed lines (shell.readLine)
-    local stdin = {} -- lines typed for it, oldest first
+    -- Job control, like bash's. Every command runs as a job: a coroutine
+    -- the shell resumes once per tick. The foreground job gets the keyboard;
+    -- the shell waits for it (as bash waits for a child) before showing the
+    -- prompt again. Jobs started with & or stopped with Ctrl+Z are kept in
+    -- `jobs` by job number.
+    --   job: {id, pid, name, line, co, api, state = Running|Stopped|Done,
+    --         reason (why stopped), status, interrupted, killed, reading}
+    local fg = nil -- the foreground job
+    local jobs = {} -- [job number] = job, for background and stopped jobs
+    local recent = {} -- job numbers, most recently started or stopped last (%+ and %-)
+    local notes = {} -- job status lines to print before the next prompt
+    local stdin = {} -- lines typed for the foreground job, oldest first
     local stdin_eof = false -- Ctrl+D was pressed on an empty line
+    local refresh, handleEvent -- defined further down
+    local addJob, newJob, waitForeground -- the job functions below
 
     local shell = {
         width = width,
@@ -413,8 +432,468 @@ return function(process)
         return 0
     end
 
-    --- Runs one command line and returns its exit status.
-    local function runLine(words)
+    ---------------------------------------------------------------------
+    -- Jobs
+
+    --- The process and job ID tables a job's sockets are owned by (see
+    --- lib/socket.lua): the job itself, which has name and pid.
+    local processLib = require("process")
+
+    --- A job's place in `recent`, for the + and - marks.
+    local function touch(job)
+        for i = #recent, 1, -1 do
+            if recent[i] == job.id then
+                remove(recent, i)
+            end
+        end
+        insert(recent, job.id)
+    end
+
+    --- Gives a job a number and keeps it in `jobs`.
+    function addJob(job)
+        if not job.id then
+            local id = 0
+            for n in pairs(jobs) do
+                id = math.max(id, n)
+            end
+            job.id = id + 1
+            jobs[job.id] = job
+        end
+        touch(job)
+    end
+
+    local function dropJob(job)
+        if job.id and jobs[job.id] == job then
+            jobs[job.id] = nil
+            for i = #recent, 1, -1 do
+                if recent[i] == job.id then
+                    remove(recent, i)
+                end
+            end
+        end
+    end
+
+    --- "+" for the current job, "-" for the previous one, else " ".
+    local function mark(job)
+        if recent[#recent] == job.id then
+            return "+"
+        elseif recent[#recent - 1] == job.id then
+            return "-"
+        end
+        return " "
+    end
+
+    --- What `jobs` shows for a job's state.
+    local function stateText(job)
+        if job.state == "Stopped" then
+            return job.reason and "Stopped (" .. job.reason .. ")" or "Stopped"
+        elseif job.state == "Done" then
+            if job.signal then
+                return job.signal
+            end
+            return job.status == 0 and "Done" or "Exit " .. job.status
+        end
+        return "Running"
+    end
+
+    --- A line like "[1]+  Running                 nc -l 1234 &".
+    local function jobLine(job, with_pid)
+        local text = job.line
+        if job.state == "Running" then
+            text = text .. " &"
+        end
+        return ("[%d]%s  %s%-24s%s"):format(job.id, mark(job), with_pid and job.pid .. " " or "", stateText(job), text)
+    end
+
+    --- Stops a job (Ctrl+Z, or a background job wanting the terminal).
+    local function stopJob(job, reason)
+        if job.state ~= "Running" then
+            return
+        end
+        job.state, job.reason = "Stopped", reason
+        if fg == job then
+            fg = nil -- waitForeground reports it
+        else
+            addJob(job)
+            insert(notes, jobLine(job))
+        end
+    end
+
+    --- A job ended: tidy up after it.
+    local function finishJob(job, ok, result)
+        job.state = "Done"
+        if not ok then
+            shell.print(job.name .. ": " .. tostring(result))
+            log.warn("shell", "'", job.name, "' failed: ", result)
+            job.status = 1
+        elseif job.killed then
+            job.status, job.signal = 143, "Terminated"
+        else
+            job.status = tonumber(result) or 0
+        end
+        -- Like Linux closing a finished program's files: sockets it left
+        -- open are closed.
+        require("socket"):closeOwnedBy(job)
+        if fg == job then
+            if raw then
+                -- The program ended (or crashed) without giving the screen back.
+                raw, dirty = nil, true
+            end
+        elseif job.id then
+            insert(notes, jobLine(job))
+            dropJob(job)
+        end
+    end
+
+    --- kill -9: ends a job without letting it run again.
+    local function killJob(job)
+        job.co = nil
+        job.state, job.status, job.signal = "Done", 137, "Killed"
+        require("socket"):closeOwnedBy(job)
+        if fg == job then
+            fg = nil
+        end
+        if job.id then
+            insert(notes, jobLine(job))
+            dropJob(job)
+        end
+    end
+
+    local function resumeJob(job)
+        local before = process.job
+        process.job = job
+        local ok, result = coroutine.resume(job.co)
+        process.job = before
+        if coroutine.status(job.co) == "dead" then
+            finishJob(job, ok, result)
+        end
+    end
+
+    --- Runs every running job once: the foreground one first.
+    local function resumeJobs()
+        if fg and fg.state == "Running" then
+            resumeJob(fg)
+        end
+        for _, id in ipairs((function()
+            local ids = {}
+            for n in pairs(jobs) do
+                insert(ids, n)
+            end
+            table.sort(ids)
+            return ids
+        end)()) do
+            local job = jobs[id]
+            if job and job ~= fg and job.state == "Running" then
+                resumeJob(job)
+            end
+        end
+    end
+
+    --- Prints the job status lines waiting to be shown.
+    local function printNotes()
+        for _, note in ipairs(notes) do
+            shell.print(note)
+        end
+        notes = {}
+    end
+
+    --- Takes events from the process's queue and handles them.
+    local function pumpEvents()
+        local e = process:pullEvent()
+        while e do
+            handleEvent(e)
+            e = process:pullEvent()
+        end
+    end
+
+    --- What a job gets as `shell`: the shell's own functions, plus waiting
+    --- and input that belong to the job.
+    local function jobApi(job)
+        local api = setmetatable({}, {__index = shell})
+
+        function api.tick()
+            coroutine.yield()
+            return not (job.interrupted or job.killed)
+        end
+
+        function api.sleep(seconds)
+            local deadline = computer.millis() + seconds * 1000
+            while computer.millis() < deadline do
+                if not api.tick() then
+                    return false
+                end
+            end
+            return true
+        end
+
+        --- A background job that wants the terminal stops until fg, like
+        --- SIGTTIN/SIGTTOU on Linux.
+        local function waitForTerminal(reason)
+            while fg ~= job do
+                if job.killed then
+                    return false
+                end
+                stopJob(job, reason)
+                coroutine.yield()
+            end
+            return true
+        end
+
+        function api.readLine()
+            if not waitForTerminal("tty input") then
+                return nil, true
+            end
+            job.reading = true
+            if #stdin > 0 then
+                return remove(stdin, 1)
+            end
+            if stdin_eof then
+                stdin_eof = false
+                return nil, true
+            end
+            return nil, false
+        end
+
+        function api.fullscreen()
+            if not waitForTerminal("tty output") then
+                error("killed", 0)
+            end
+            raw = {}
+            return gpu
+        end
+
+        function api.exitFullscreen()
+            if fg == job then
+                raw, scroll, dirty = nil, 0, true
+            end
+        end
+
+        function api.eventsWaiting()
+            return raw and #raw or 0
+        end
+
+        function api.readEvent()
+            while not raw or #raw == 0 or fg ~= job do
+                coroutine.yield()
+            end
+            return remove(raw, 1)
+        end
+
+        return api
+    end
+
+    --- Makes a job for a command, not yet started.
+    function newJob(name, path, words, line)
+        local job = {
+            name = name,
+            pid = processLib:newPid(),
+            line = line,
+            state = "Running"
+        }
+        job.api = jobApi(job)
+        job.co = coroutine.create(function()
+            local cmd = filesystem.doFile(path)
+            if type(cmd) == "table" and cmd.execute then
+                return cmd:execute(words, job.api)
+            elseif type(cmd) == "function" then
+                return cmd(words, job.api)
+            end
+            error(path .. " doesn't return a command")
+        end)
+        return job
+    end
+
+    --- Gives `job` the terminal and waits until it ends or is stopped, like
+    --- bash waiting for a foreground job. Returns its exit status.
+    function waitForeground(job)
+        fg, stdin, stdin_eof = job, {}, false
+        job.interrupted, job.reading = false, false
+        dirty = true
+        while true do
+            resumeJobs()
+            if fg ~= job or job.state ~= "Running" then
+                break
+            end
+            refresh()
+            coroutine.yield()
+            pumpEvents()
+        end
+        if fg == job then
+            fg = nil
+        end
+        stdin, stdin_eof = {}, false
+        if raw then
+            raw = nil
+        end
+        dirty = true
+        if job.state == "Stopped" then
+            addJob(job)
+            shell.print("")
+            shell.print(jobLine(job))
+            return 148 -- 128 + SIGTSTP
+        end
+        if job.id then
+            dropJob(job)
+        end
+        printNotes()
+        return job.status or 0
+    end
+
+    --- Finds a job from %N, %+, %-, %%, %name or a PID. Returns the job or
+    --- nil and an error.
+    local function findJob(spec)
+        if spec == nil or spec == "%+" or spec == "%%" or spec == "%" then
+            local job = jobs[recent[#recent]]
+            return job, job == nil and "current: no such job" or nil
+        end
+        if spec == "%-" then
+            local job = jobs[recent[#recent - 1]]
+            return job, job == nil and "previous: no such job" or nil
+        end
+        local n = spec:match("^%%(%d+)$")
+        if n then
+            local job = jobs[tonumber(n)]
+            return job, job == nil and spec .. ": no such job" or nil
+        end
+        local prefix = spec:match("^%%(.+)$")
+        if prefix then
+            for _, id in ipairs(recent) do
+                if jobs[id].line:sub(1, #prefix) == prefix then
+                    return jobs[id]
+                end
+            end
+            return nil, spec .. ": no such job"
+        end
+        return nil, spec .. ": no such job"
+    end
+
+    function builtins.jobs(args)
+        local with_pid, only_pid = false, false
+        for _, arg in ipairs(args) do
+            if arg == "-l" then
+                with_pid = true
+            elseif arg == "-p" then
+                only_pid = true
+            else
+                shell.print("sh: jobs: " .. arg .. ": invalid option")
+                shell.print("jobs: usage: jobs [-lp]")
+                return 2
+            end
+        end
+        local ids = {}
+        for id in pairs(jobs) do
+            insert(ids, id)
+        end
+        table.sort(ids)
+        for _, id in ipairs(ids) do
+            local job = jobs[id]
+            shell.print(only_pid and tostring(job.pid) or jobLine(job, with_pid))
+        end
+        return 0
+    end
+
+    function builtins.fg(args)
+        local job, err = findJob(args[1])
+        if not job then
+            shell.print("sh: fg: " .. err)
+            return 1
+        end
+        shell.print(job.line)
+        job.state, job.reason = "Running", nil
+        return waitForeground(job)
+    end
+
+    function builtins.bg(args)
+        local job, err = findJob(args[1])
+        if not job then
+            shell.print("sh: bg: " .. err)
+            return 1
+        end
+        if job.state == "Running" then
+            shell.print("sh: bg: job " .. job.id .. " already in background")
+            return 0
+        end
+        job.state, job.reason = "Running", nil
+        touch(job)
+        shell.print(("[%d]%s %s &"):format(job.id, mark(job), job.line))
+        return 0
+    end
+
+    local SIGNALS = {HUP = 1, INT = 2, KILL = 9, TERM = 15, CONT = 18, STOP = 19}
+
+    function builtins.kill(args)
+        local signal = "TERM"
+        local targets = {}
+        local i = 1
+        while i <= #args do
+            local arg = args[i]
+            if arg == "-l" then
+                shell.print(" 1) SIGHUP   2) SIGINT   9) SIGKILL 15) SIGTERM 18) SIGCONT 19) SIGSTOP")
+                return 0
+            elseif arg == "-s" or arg == "-n" then
+                i = i + 1
+                signal = args[i]
+            elseif arg:match("^%-") and not arg:match("^%-%d+$") or arg:match("^%-%d+$") then
+                signal = arg:sub(2)
+            else
+                insert(targets, arg)
+            end
+            i = i + 1
+        end
+        signal = tostring(signal or ""):upper():gsub("^SIG", "")
+        if tonumber(signal) then
+            for name, number in pairs(SIGNALS) do
+                if number == tonumber(signal) then
+                    signal = name
+                end
+            end
+        end
+        if not SIGNALS[signal] then
+            shell.print("sh: kill: " .. tostring(signal) .. ": invalid signal specification")
+            return 1
+        end
+        if #targets == 0 then
+            shell.print("kill: usage: kill [-s sigspec | -n signum | -sigspec] pid | jobspec ... or kill -l")
+            return 2
+        end
+        local status = 0
+        for _, target in ipairs(targets) do
+            local job, err
+            if target:match("^%d+$") then
+                for _, j in pairs(jobs) do
+                    if j.pid == tonumber(target) then
+                        job = j
+                    end
+                end
+                if not job then
+                    err = "(" .. target .. ") - " ..
+                              (tonumber(target) == process.pid and "Operation not permitted" or "No such process")
+                end
+            else
+                job, err = findJob(target)
+            end
+            if not job then
+                shell.print("sh: kill: " .. err)
+                status = 1
+            elseif signal == "KILL" then
+                killJob(job)
+            elseif signal == "STOP" then
+                stopJob(job, "signal")
+            elseif signal == "CONT" then
+                job.state, job.reason = "Running", nil
+            elseif signal == "INT" then
+                job.interrupted = true
+            else -- TERM, HUP: the program gets to clean up (tick() returns false)
+                job.killed = true
+                job.state, job.reason = "Running", nil
+            end
+        end
+        return status
+    end
+
+    --- Runs one command line and returns its exit status. With `background`
+    --- (a line ending in &) it starts the command as a job and returns.
+    local function runLine(words, line, background)
         local name = remove(words, 1)
         if builtins[name] then
             return builtins[name](words)
@@ -426,29 +905,13 @@ return function(process)
             return 127
         end
 
-        running, interrupted = true, false
-        dirty = true
-        local ok, status = pcall(function()
-            local cmd = filesystem.doFile(path)
-            if type(cmd) == "table" and cmd.execute then
-                return cmd:execute(words, shell)
-            elseif type(cmd) == "function" then
-                return cmd(words, shell)
-            end
-            error(path .. " doesn't return a command")
-        end)
-        running, reading, stdin, stdin_eof = false, false, {}, false
-        if raw then
-            -- The program ended (or crashed) without giving the screen back.
-            raw, dirty = nil, true
+        local job = newJob(name, path, words, line)
+        if background then
+            addJob(job)
+            shell.print(("[%d] %d"):format(job.id, job.pid))
+            return 0
         end
-        interrupted = false
-        if not ok then
-            shell.print(name .. ": " .. tostring(status))
-            log.warn("shell", "'", name, "' failed: ", status)
-            return 1
-        end
-        return tonumber(status) or 0
+        return waitForeground(job)
     end
 
     local function run(line)
@@ -461,11 +924,21 @@ return function(process)
         end
         history_pos = nil
 
-        local words = splitWords(line, shell.env)
+        -- A trailing & (not &&, not escaped) runs the command in the background.
+        local command_line, background = line, false
+        local before = line:match("^(.-)%s*&%s*$")
+        if before and not before:match("[&\\]$") then
+            command_line, background = before, true
+        end
+        local words = splitWords(command_line, shell.env)
         if #words == 0 then
+            if background then
+                shell.print("sh: syntax error near unexpected token `&'")
+                shell.env["?"] = 2
+            end
             return
         end
-        shell.env["?"] = runLine(words)
+        shell.env["?"] = runLine(words, (command_line:gsub("^%s+", "")), background)
     end
 
     --- Draws one row. A one-colour row is written once at full width (the
@@ -487,7 +960,7 @@ return function(process)
     --- The prompt and what is being typed. While a command runs there is no
     --- prompt, only what has been typed ahead.
     local function inputLines()
-        return wrap({{(running and "" or prompt()) .. input .. "_", FG}}, {})
+        return wrap({{(fg and "" or prompt()) .. input .. "_", FG}}, {})
     end
 
     --- Scrolls the view up (positive) or down (negative) by `by` lines.
@@ -680,13 +1153,13 @@ return function(process)
     --- Ctrl+C: interrupts a running command, or throws away the line being
     --- typed, like bash.
     local function onInterrupt()
-        if running then
+        if fg then
             -- Shown straight away, so a command that prints a summary when
             -- stopped (like ping) prints it after the ^C.
-            if not interrupted then
+            if not fg.interrupted then
                 shell.print("^C")
             end
-            interrupted = true
+            fg.interrupted = true
         else
             shell.print(prompt() .. input .. "^C")
             input, history_pos = "", nil
@@ -707,7 +1180,13 @@ return function(process)
             onInterrupt()
             return
         end
-        if running and reading and key == KEY_ENTER then
+        if fg and key == KEY_Z and held(modifiers, MOD_CTRL) then
+            -- Ctrl+Z: stop the foreground job (SIGTSTP); fg or bg resume it.
+            shell.print("^Z")
+            stopJob(fg)
+            return
+        end
+        if fg and fg.reading and key == KEY_ENTER then
             -- The line goes to the command, and stays on the screen like a
             -- terminal's echo.
             shell.print(input)
@@ -717,11 +1196,11 @@ return function(process)
             dirty = true
             return
         end
-        if running and reading and key == KEY_D and held(modifiers, MOD_CTRL) and input == "" then
+        if fg and fg.reading and key == KEY_D and held(modifiers, MOD_CTRL) and input == "" then
             stdin_eof = true -- Ctrl+D: end of input
             return
         end
-        if running and key ~= KEY_BACKSPACE then
+        if fg and key ~= KEY_BACKSPACE then
             -- While a command runs, only typing ahead is allowed.
             return
         end
@@ -775,7 +1254,7 @@ return function(process)
         shell.print("Type 'help' for commands.")
     end
 
-    local function handleEvent(e)
+    function handleEvent(e)
         if raw then
             insert(raw, e)
             return
@@ -800,79 +1279,18 @@ return function(process)
     end
 
     --- Shows what changed since the last tick: new status lines, then the screen.
-    local function refresh()
+    function refresh()
         printStatuses() -- hardware added or removed since the last tick
         if dirty and not raw then
             draw()
         end
     end
 
-    function shell.tick()
-        refresh()
-        coroutine.yield()
-        local e = process:pullEvent()
-        while e do
-            handleEvent(e)
-            e = process:pullEvent()
-        end
-        return not interrupted
-    end
-
-    function shell.fullscreen()
-        raw = {}
-        return gpu
-    end
-
-    function shell.exitFullscreen()
-        raw, scroll, dirty = nil, 0, true
-    end
-
-    function shell.eventsWaiting()
-        return raw and #raw or 0
-    end
-
-    function shell.readEvent()
-        while #raw == 0 do
-            refresh()
-            coroutine.yield()
-            local e = process:pullEvent()
-            while e do
-                handleEvent(e)
-                e = process:pullEvent()
-            end
-        end
-        return remove(raw, 1)
-    end
-
-    function shell.readLine()
-        reading = true
-        if #stdin > 0 then
-            return remove(stdin, 1)
-        end
-        if stdin_eof then
-            stdin_eof = false
-            return nil, true
-        end
-        return nil, false
-    end
-
-    function shell.sleep(seconds)
-        local deadline = computer.millis() + seconds * 1000
-        while computer.millis() < deadline do
-            if not shell.tick() then
-                return false
-            end
-        end
-        return true
-    end
-
     greet()
     while true do
-        local e = process:pullEvent()
-        while e do
-            handleEvent(e)
-            e = process:pullEvent()
-        end
+        pumpEvents()
+        resumeJobs() -- background jobs run while the prompt waits
+        printNotes()
         refresh()
         coroutine.yield()
     end

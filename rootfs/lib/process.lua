@@ -16,8 +16,20 @@
 local threadLib = require("thread")
 
 local processLib = {
-    processes = {}
+    processes = {},
+    current = nil -- the process running right now (set by handle)
 }
+
+-- PIDs: 1 is init (boot/init.lua, the main loop), so processes start at 2.
+-- Each command the shell runs also gets one, as if it were forked.
+local last_pid = 1
+
+--- A new process ID.
+---@return number
+function processLib.newPid(self)
+    last_pid = last_pid + 1
+    return last_pid
+end
 
 local Process = {}
 Process.__index = Process
@@ -36,6 +48,8 @@ function processLib.create(name, func, ...)
     end
     local process = setmetatable({
         name = name,
+        pid = processLib:newPid(),
+        job = nil, -- {name, pid} of the command it is running, if any
         childThreads = {}
     }, Process)
     local _, mainThread = threadLib.create(name, function(_, ...)
@@ -109,8 +123,10 @@ end
 ---@param processes table|nil defaults to processLib.processes
 function processLib.handle(self, processes)
     for _, process in pairs(processes or self.processes) do
+        self.current = process
         process:resume()
     end
+    self.current = nil
 end
 
 return processLib
