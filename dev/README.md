@@ -19,9 +19,10 @@ lua dev/run.lua --screen       # print the GPU's last frame at the end
 lua dev/run.lua --no-gpu       # boot with no GPU or screen attached
 ```
 
-Everything the OS logs or prints goes to `rootfs/var/log/lua-os.log`. The
-previous run is kept as `lua-os.log.1`. In-game, the logger writes to the same
-place (`/var/log/` on the OS drive).
+Everything the OS logs or prints goes to `rootfs/var/log/HOSTNAME.log`
+(`lua-os.log` in the simulator, which has no host name). The previous run is
+kept as `HOSTNAME.log.1`. In-game, the logger writes to the same place
+(`/var/log/` on the OS drive), one file per computer.
 
 ## Run the tests
 

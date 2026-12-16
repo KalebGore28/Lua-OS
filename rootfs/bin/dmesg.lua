@@ -3,13 +3,13 @@
 -- util-linux's dmesg.
 --
 -- Lua-OS's ring buffer is the last lines written to the log (see lib/log.lua),
--- without print() output. The full log is /var/log/lua-os.log.
+-- without print() output. The full log is /var/log/HOSTNAME.log.
 local command = require("command")
 local log = require("log")
 
 local dmesg = command("dmesg", "Print the kernel ring buffer.",
     "Levels: emerg, alert, crit, err, warn, notice, info, debug. Lua-OS uses err, warn, info and debug. " ..
-    "The whole log for this boot is in /var/log/lua-os.log.")
+    "The whole log for this boot is in " .. log.dir .. "/" .. tostring(log.file) .. ".")
 dmesg:flag("-C --clear", "Clear the ring buffer.")
 dmesg:flag("-c --read-clear", "Clear the ring buffer after printing it.")
 dmesg:flag("-x --decode", "Show the facility and level of each line.")

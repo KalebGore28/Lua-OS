@@ -1,0 +1,8 @@
+# /etc/hosts: names for network card addresses, one card per line.
+#
+#   ADDRESS                           NAME     [ALIASES...]
+#   A31CD5B3450909B32B582A975875D63D  factory-2
+#
+# Computers running Lua-OS find each other by name without this file. Use it
+# for a computer that doesn't answer name lookups. "ip link" shows a card's
+# address.

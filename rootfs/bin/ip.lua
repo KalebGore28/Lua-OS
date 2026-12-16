@@ -1,15 +1,19 @@
 -- bin/ip.lua
--- ip link [show [dev] NAME]   shows the network interfaces, like iproute2.
+-- ip link [show [dev] NAME]       shows the network interfaces, like iproute2.
+-- ip neigh [show] [dev NAME]      shows the computers this one has found.
+-- ip neigh flush {all | dev NAME} forgets them.
 --
 -- FicsIt-Networks has no IP addresses: a network card is reached by its
--- UUID, so that is shown as the link address. Objects can be shortened the
--- way iproute2 allows: "ip l" is "ip link".
+-- UUID, so that is shown as the link address, and neighbours are listed by
+-- host name (see lib/network.lua). Objects can be shortened the way
+-- iproute2 allows: "ip l" is "ip link", "ip n" is "ip neigh".
 local command = require("command")
 local network = require("network")
 
 local ip = command("ip", "Show and manipulate network interfaces.",
-    "Objects: link. Commands for link: show [[dev] NAME].")
-ip:argument("object", "What to work on: link."):args("?")
+    "Objects: link, neigh. Commands for link: show [[dev] NAME]. Commands for neigh: show [dev NAME], " ..
+    "flush {all | dev NAME}.")
+ip:argument("object", "What to work on: link or neigh."):args("?")
 ip:argument("command", "What to do, and its arguments."):args("*")
 
 --- True if `word` is a prefix of `full` (as iproute2 matches objects).
@@ -61,15 +65,68 @@ local function link(words, shell)
     end
 end
 
+local function neigh(words, shell)
+    local action = words[1] or "show"
+    local dev
+    for i, word in ipairs(words) do
+        if word == "dev" then
+            dev = words[i + 1]
+            if not dev then
+                shell.print('Command line is not complete. Try option "help"')
+                return 255
+            end
+        end
+    end
+    if dev then
+        local exists = false
+        for _, card in ipairs(network.netcards) do
+            exists = exists or card.dev.name == dev
+        end
+        if not exists then
+            shell.print('Cannot find device "' .. dev .. '"')
+            return 1
+        end
+    end
+
+    if matches(action, "flush") then
+        if not dev and words[2] ~= "all" then
+            shell.print("Flush requires arguments.")
+            return 255
+        end
+        local kept = {}
+        for _, n in ipairs(network.neighbours) do
+            if dev and n.card.dev.name ~= dev then
+                kept[#kept + 1] = n
+            end
+        end
+        network.neighbours = kept
+        return
+    end
+    if not matches(action, "show") and not matches(action, "list") and action ~= "dev" then
+        shell.print('Command "' .. action .. '" is unknown, try "ip neigh help".')
+        return 255
+    end
+    local now = computer.millis()
+    for _, n in ipairs(network.neighbours) do
+        if not dev or n.card.dev.name == dev then
+            local state = now - n.updated < network.REACHABLE_MS and "REACHABLE" or "STALE"
+            shell.print(("%s dev %s lladdr %s %s"):format(n.name, n.card.dev.name, n.address, state))
+        end
+    end
+end
+
 function ip.run(opts, shell)
     local object = opts.object
     if not object or object == "help" then
         shell.print(ip:get_usage())
-        shell.print("where  OBJECT := { link }")
+        shell.print("where  OBJECT := { link | neigh }")
         return object and 0 or 255
     end
     if matches(object, "link") then
         return link(opts.command, shell)
+    end
+    if matches(object, "neighbour") or matches(object, "neighbor") then
+        return neigh(opts.command, shell)
     end
     shell.print('Object "' .. object .. '" is unknown, try "ip help".')
     return 255

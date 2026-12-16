@@ -1,6 +1,7 @@
 -- lib/log.lua
--- Writes log lines to /var/log/lua-os.log (and to the console).
--- The previous boot's log is kept as /var/log/lua-os.log.1.
+-- Writes log lines to /var/log/HOSTNAME.log (and to the console). Each
+-- computer gets its own file, since computers can share one drive.
+-- The previous boot's log is kept as /var/log/HOSTNAME.log.1.
 --
 -- Usage:
 --   local log = require("log")
@@ -24,8 +25,8 @@
 
 local log = {
     dir = "/var/log",
-    file = "lua-os.log",
-    previous = "lua-os.log.1",
+    file = nil, -- HOSTNAME.log, set by log.start()
+    previous = nil, -- HOSTNAME.log.1
     levels = { DEBUG = 1, PRINT = 2, INFO = 2, WARN = 3, ERROR = 4 },
     level = 1, -- lowest level that gets written (1 = everything)
     echo = true, -- also print to the computer's console...
@@ -98,6 +99,12 @@ function log.start()
         return
     end
     log.started = true
+    local ok, name = pcall(function()
+        return require("hostname").read()
+    end)
+    name = ok and name or "lua-os"
+    log.file = log.file or name .. ".log"
+    log.previous = log.previous or log.file .. ".1"
     if not filesystem.exists(log.dir) then
         filesystem.createDir(log.dir)
     end

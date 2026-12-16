@@ -15,5 +15,12 @@ return {
     end,
     remove = function(dev)
         network:removeCard(dev)
+    end,
+    -- NetworkMessage(sender address, port, ...): a message for an open port.
+    -- Lua-OS's own port (name lookups, ping) is handled in lib/network.lua.
+    event = function(dev, name, ...)
+        if name == "NetworkMessage" then
+            network:receive(dev, ...)
+        end
     end
 }

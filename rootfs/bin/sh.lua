@@ -199,22 +199,11 @@ local function readFile(path)
     return ok and text or nil
 end
 
---- The host name: /etc/hostname, else the computer case's nick, else "lua-os".
+--- The host name (see lib/hostname.lua). `hostname NAME` can change it.
 local function hostname()
-    local name = (readFile("/etc/hostname") or ""):match("^%s*(%S+)")
-    if name then
-        return name
-    end
-    local ok, nick = pcall(function()
-        return computer.getInstance().nick
-    end)
-    if ok and type(nick) == "string" and nick:match("%S") then
-        return (nick:gsub("%s+", "-"))
-    end
-    return "lua-os"
+    return require("network"):hostname()
 end
 
---- PRETTY_NAME from /etc/os-release.
 local function osName()
     local text = readFile("/etc/os-release") or ""
     return text:match('PRETTY_NAME="([^"]*)"') or text:match("PRETTY_NAME=(%S+)") or "Lua-OS"
@@ -271,7 +260,7 @@ return function(process)
             folder = env.PWD:match("([^/]+)$")
         end
         local sign = env.USER == "root" and "#" or "$"
-        return "[" .. env.USER .. "@" .. env.HOSTNAME .. " " .. folder .. "]" .. sign .. " "
+        return "[" .. env.USER .. "@" .. hostname() .. " " .. folder .. "]" .. sign .. " "
     end
 
     --- Cuts a line of coloured spans into screen-wide lines and adds them to `into`.
@@ -444,10 +433,7 @@ return function(process)
             -- The program ended (or crashed) without giving the screen back.
             raw, dirty = nil, true
         end
-        if interrupted then
-            shell.print("^C")
-            interrupted = false
-        end
+        interrupted = false
         if not ok then
             shell.print(name .. ": " .. tostring(status))
             log.warn("shell", "'", name, "' failed: ", status)
@@ -686,6 +672,11 @@ return function(process)
     --- typed, like bash.
     local function onInterrupt()
         if running then
+            -- Shown straight away, so a command that prints a summary when
+            -- stopped (like ping) prints it after the ^C.
+            if not interrupted then
+                shell.print("^C")
+            end
             interrupted = true
         else
             shell.print(prompt() .. input .. "^C")

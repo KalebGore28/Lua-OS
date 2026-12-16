@@ -11,3 +11,5 @@
 !/rootfs/mnt/.gitkeep
 /rootfs/root/*
 !/rootfs/root/.gitkeep
+# Each computer's own host name; without it, the computer case's nick is used
+/rootfs/etc/hostname
