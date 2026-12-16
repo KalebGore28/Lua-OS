@@ -53,7 +53,7 @@ function networkLib.autodetect(self)
     for assigned_netcard, netcard_table in pairs(self.netcards) do
         if not findNetcardConnected(Netcards, assigned_netcard) then
             self.netcards[assigned_netcard] = nil
-            log.warn("net", concat({"Network Card ", netcard_table.count, " was removed!"}))
+            log.status("WARN", "net", "Network Card ", netcard_table.count, " was removed")
         end
     end
 
@@ -68,7 +68,7 @@ function networkLib.autodetect(self)
                     count = i,
                     sockets = {} -- [port] = {process = process}
                 }
-                log.info("net", concat({"Network Card ", i, " found!"}))
+                log.status("OK", "net", "Found Network Card ", i)
                 renameNetcards(self, Case)
             end) then
                 self.netcards[Netcard] = nil

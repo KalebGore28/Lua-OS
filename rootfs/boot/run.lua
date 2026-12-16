@@ -7,6 +7,11 @@
 --   init      starts the shell and runs the main loop (never returns)
 
 local STEPS = {"globals", "hardware", "init"}
+-- What the screen says when a step has finished.
+local DONE = {
+    globals = "Loaded system libraries",
+    hardware = "Reached target Hardware"
+}
 
 local concat, tostring = table.concat, tostring
 local log
@@ -29,5 +34,8 @@ for _, step in ipairs(STEPS) do
     if step == "globals" then
         log = require("log")
         log.start()
+    end
+    if DONE[step] then
+        log.status("OK", "boot", DONE[step])
     end
 end

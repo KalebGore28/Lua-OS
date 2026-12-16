@@ -45,7 +45,7 @@ function internetLib.autodetect(self)
     for assigned_intcard, intcard_table in pairs(self.intcards) do
         if not findIntcardConnected(Intcards, assigned_intcard) then
             self.intcards[assigned_intcard] = nil
-            log.warn("inet", concat({"Internet Card ", intcard_table.count, " was removed!"}))
+            log.status("WARN", "inet", "Internet Card ", intcard_table.count, " was removed")
         end
     end
 
@@ -55,7 +55,7 @@ function internetLib.autodetect(self)
             self.intcards[Intcard] = {
                 count = i
             }
-            log.info("inet", concat({"Internet Card ", i, " found!"}))
+            log.status("OK", "inet", "Found Internet Card ", i)
             renameIntcards(self)
         end
     end

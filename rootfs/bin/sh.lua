@@ -17,6 +17,8 @@
 --
 -- What a command gets as `shell`:
 --   shell.print(...)        write a line on the screen
+--   shell.printSpans(spans) write one line in colours: {{"text", color}, ...}
+--   shell.colors            colours to use: green, red, yellow, blue, gray, white
 --   shell.env               variables: HOME, PATH, PWD, OLDPWD, USER, HOSTNAME, ...
 --   shell.cwd               the current folder (same as env.PWD)
 --   shell.resolve(path)     turn a path into an absolute one
@@ -29,7 +31,23 @@ local insert, remove, concat = table.insert, table.remove, table.concat
 
 -- Key codes from OnKeyDown (Windows virtual-key codes).
 local KEY_BACKSPACE, KEY_ENTER, KEY_UP, KEY_DOWN = 8, 13, 38, 40
-local FG, BG = {1, 1, 1, 1}, {0, 0, 0, 1}
+-- Colours, roughly a terminal's ANSI palette. blue is Arch's.
+local COLORS = {
+    white = {1, 1, 1, 1},
+    gray = {0.6, 0.6, 0.6, 1},
+    green = {0.3, 0.85, 0.3, 1},
+    red = {0.95, 0.3, 0.3, 1},
+    yellow = {0.95, 0.85, 0.3, 1},
+    blue = {0.09, 0.58, 0.82, 1}
+}
+local FG, BG = COLORS.white, {0, 0, 0, 1}
+
+-- How each status from log.status() is shown, like systemd at boot.
+local STATUS_TAGS = {
+    OK = {"  OK  ", COLORS.green},
+    FAILED = {"FAILED", COLORS.red},
+    WARN = {" WARN ", COLORS.yellow}
+}
 local MAX_LINES = 200 -- scrollback kept in memory
 local MAX_HISTORY = 100 -- command lines kept for Up/Down
 
@@ -176,16 +194,26 @@ end
 
 return function(process)
     local gpuLib = require("gpu")
-    local _, gpu = gpuLib:add_lessor(process)
+    -- Wait for a GPU with a screen (a Screen Driver card or a networked
+    -- screen). The main loop keeps looking for new hardware every tick.
+    local has_screen, gpu = gpuLib:add_lessor(process)
+    if not has_screen then
+        log.status("WARN", "sh", "No GPU with a screen yet; waiting for one")
+        repeat
+            coroutine.yield()
+            has_screen, gpu = gpuLib:add_lessor(process)
+        until has_screen
+    end
     local width, height = gpu:getSize()
 
-    local lines = {} -- output so far, already cut to the screen width
+    local lines = {} -- output so far: each line is a list of {text, color}, cut to the screen width
     local input = "" -- the line being typed
     local history, history_pos = {}, nil
     local dirty = true -- the screen needs redrawing
 
     local shell = {
         width = width,
+        colors = COLORS,
         env = {
             HOME = "/root",
             PATH = "/bin",
@@ -213,13 +241,36 @@ return function(process)
         return "[" .. env.USER .. "@" .. env.HOSTNAME .. " " .. folder .. "]" .. sign .. " "
     end
 
-    --- Cuts text into pieces no wider than the screen.
-    local function wrap(text, into)
-        repeat
-            insert(into, text:sub(1, width))
-            text = text:sub(width + 1)
-        until text == ""
+    --- Cuts a line of coloured spans into screen-wide lines and adds them to `into`.
+    local function wrap(spans, into)
+        local line, used = {}, 0
+        for _, span in ipairs(spans) do
+            local text, color = tostring(span[1]), span[2] or FG
+            while text ~= "" do
+                if used == width then
+                    insert(into, line)
+                    line, used = {}, 0
+                end
+                local piece = text:sub(1, width - used)
+                insert(line, {piece, color})
+                used = used + #piece
+                text = text:sub(#piece + 1)
+            end
+        end
+        insert(into, line)
         return into
+    end
+
+    local function trimScrollback()
+        while #lines > MAX_LINES do
+            remove(lines, 1)
+        end
+        dirty = true
+    end
+
+    function shell.printSpans(spans)
+        wrap(spans, lines)
+        trimScrollback()
     end
 
     function shell.print(...)
@@ -228,12 +279,17 @@ return function(process)
             parts[i] = tostring((select(i, ...)))
         end
         for line in (concat(parts, " ") .. "\n"):gmatch("(.-)\n") do
-            wrap(line, lines)
+            wrap({{line, FG}}, lines)
         end
-        while #lines > MAX_LINES do
-            remove(lines, 1)
+        trimScrollback()
+    end
+
+    --- Shows status lines from log.status(), e.g. "[  OK  ] Found Network Card 1".
+    local function printStatuses()
+        for _, status in ipairs(log.takeStatuses()) do
+            local tag = STATUS_TAGS[status.state] or {status.state, FG}
+            shell.printSpans({{"[", FG}, tag, {"] " .. status.text, FG}})
         end
-        dirty = true
     end
 
     function shell.resolve(path)
@@ -353,18 +409,26 @@ return function(process)
         shell.env["?"] = runLine(words)
     end
 
+    local function drawLine(y, line)
+        local x = 0
+        for _, span in ipairs(line) do
+            gpu:setText(x, y, span[1], span[2], BG)
+            x = x + #span[1]
+        end
+    end
+
     local function draw()
         gpu:fill(0, 0, width, height, " ", FG, BG)
-        local input_lines = wrap(prompt() .. input .. "_", {})
+        local input_lines = wrap({{prompt() .. input .. "_", FG}}, {})
         -- Show as much of the end of the output as fits above the input.
         local first = math.max(1, #lines - (height - #input_lines) + 1)
         local y = 0
         for i = first, #lines do
-            gpu:setText(0, y, lines[i], FG, BG)
+            drawLine(y, lines[i])
             y = y + 1
         end
-        for _, text in ipairs(input_lines) do
-            gpu:setText(0, y, text, FG, BG)
+        for _, line in ipairs(input_lines) do
+            drawLine(y, line)
             y = y + 1
         end
         gpu:flush()
@@ -393,7 +457,31 @@ return function(process)
         dirty = true
     end
 
-    shell.print(osName() .. ". Type 'help' for commands.")
+    --- Boot screen: status lines, /etc/issue, then /etc/motd (the logo).
+    local function greet()
+        printStatuses()
+        shell.print("")
+        local issue = readFile("/etc/issue")
+        if issue then
+            -- The escapes agetty understands that make sense here.
+            local codes = {s = osName(), n = shell.env.HOSTNAME, l = "tty1", ["\\"] = "\\"}
+            issue = issue:gsub("\\(.)", function(c)
+                return codes[c] or ("\\" .. c)
+            end)
+            shell.print((issue:gsub("\n+$", "")))
+            shell.print("")
+        end
+        local motd = readFile("/etc/motd")
+        if motd then
+            for line in (motd:gsub("\n+$", "") .. "\n"):gmatch("(.-)\n") do
+                shell.printSpans({{line, COLORS.blue}})
+            end
+            shell.print("")
+        end
+        shell.print("Type 'help' for commands.")
+    end
+
+    greet()
     while true do
         local e = process:pullEvent()
         while e do
@@ -410,6 +498,7 @@ return function(process)
             end
             e = process:pullEvent()
         end
+        printStatuses() -- hardware added or removed since the last tick
         if dirty then
             draw()
         end

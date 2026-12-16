@@ -6,6 +6,72 @@ local gpuLib = {
 -- Local Functions --
 local concat, insert, getPCIDevices, listen = table.concat, table.insert, computer.getPCIDevices, event.listen
 ---------------------
+
+-- Screens come from two places:
+--   - a Screen Driver card in the computer case (a PCI device), and
+--   - an external screen (e.g. a Large Screen) connected by network cable,
+--     found with component.findComponent.
+-- Searching the network is slower, so it happens at most once a second.
+local NETWORK_SCAN_MS = 1000
+local last_network_scan = nil
+local network_screens = {}
+
+--- Screens on the computer's network. Returns the last result between scans.
+local function findNetworkScreens()
+    local now = computer.millis()
+    if last_network_scan and now - last_network_scan < NETWORK_SCAN_MS then
+        return network_screens
+    end
+    last_network_scan = now
+    local screenClass = component and findClass("Screen")
+    if not screenClass then
+        return network_screens
+    end
+    local ok, found = pcall(function()
+        local ids = component.findComponent(screenClass)
+        if #ids == 0 then
+            return {}
+        end
+        return component.proxy(ids)
+    end)
+    if ok then
+        network_screens = found
+    else
+        log.warn("gpu", "Network screen search failed: ", found)
+    end
+    return network_screens
+end
+
+--- Adds each screen in `from` to `into` unless it is already there.
+local function addScreens(into, from)
+    for _, screen in ipairs(from) do
+        local known = false
+        for _, existing in ipairs(into) do
+            if existing == screen then
+                known = true
+                break
+            end
+        end
+        if not known then
+            insert(into, screen)
+        end
+    end
+    return into
+end
+
+--- A short name for a screen's type, from tostring: "Object<Build_Screen_C>: ..."
+local function screenType(screen)
+    return tostring(screen):match("<(.-)>") or "screen"
+end
+
+--- Logs whether binding a screen to a GPU worked (takes pcall's results).
+local function reportBind(gpu_number, screen, ok, err)
+    if ok then
+        log.status("OK", "gpu", "Attached ", screenType(screen), " to GPU ", gpu_number)
+    else
+        log.status("FAILED", "gpu", "Could not attach ", screenType(screen), " to GPU ", gpu_number, ": ", err)
+    end
+end
 -- Checks if gpu is already assigned.
 local findGPU = function(self, found_gpu)
     for assigned_gpu, _ in pairs(self.gpus) do
@@ -59,7 +125,8 @@ end
 function gpuLib.autodetect(self)
     local gpuClass, screenClass = findClass("FINComputerGPU"), findClass("FINComputerScreen")
     local GPUs = gpuClass and getPCIDevices(gpuClass) or {}
-    local Screens = screenClass and getPCIDevices(screenClass) or {}
+    local Screens = addScreens({}, screenClass and getPCIDevices(screenClass) or {})
+    addScreens(Screens, findNetworkScreens())
 
     -- Assigns new gpus.
     -- Refactor to react to:
@@ -86,11 +153,10 @@ function gpuLib.autodetect(self)
                         lessors = {}, -- screen owners, in the order they asked
                         currlessor = nil -- index of the one shown on screen
                     }
-                    pcall(function()
+                    reportBind(i, found_screen, pcall(function()
                         found_gpu:bindScreen(found_screen)
                         listen(found_gpu)
-                    end)
-                    log.info("gpu", concat({"Binding ", tostring(found_screen), " to GPU", i}))
+                    end))
                     break
                 end
             end
@@ -103,11 +169,10 @@ function gpuLib.autodetect(self)
             for gpu, gpu_table in pairs(self.gpus) do
                 if not gpu_table.screen then
                     gpu_table.screen = found_screen
-                    pcall(function()
+                    reportBind(gpu_table.count, found_screen, pcall(function()
                         gpu:bindScreen(found_screen)
                         listen(gpu)
-                    end)
-                    log.info("gpu", concat({"Binding GPU", gpu_table.count, " to ", tostring(gpu_table.screen)}))
+                    end))
                     break
                 end
             end
@@ -118,7 +183,7 @@ function gpuLib.autodetect(self)
     for _, gpu_table in pairs(self.gpus) do
         if gpu_table.screen then
             if not findScreenConnected(Screens, gpu_table.screen) then
-                log.warn("gpu", concat({"Screen disconnected from GPU", gpu_table.count, "!"}))
+                log.status("WARN", "gpu", "Screen disconnected from GPU ", gpu_table.count)
                 gpu_table.screen = nil
             end
         end
@@ -127,7 +192,7 @@ function gpuLib.autodetect(self)
     -- Checks and removes invalid or removed gpus. (4)
     for gpu, gpu_table in pairs(self.gpus) do
         if not findGPUConnected(GPUs, gpu) then
-            log.warn("gpu", concat({"GPU", gpu_table.count, " disconnected from ", tostring(gpu_table.screen), "!"}))
+            log.status("WARN", "gpu", "GPU ", gpu_table.count, " was removed")
             self.gpus[gpu] = nil
         end
     end

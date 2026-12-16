@@ -73,15 +73,20 @@ function filesystemLib.mount_drive(self, drive)
             files = {},
             perms = {}
         }
-        log.info("fs", concat({"Drive connected: '", drive, "' Path: ", self.drives[drive].path}))
-        mount(concat({"/dev/", drive}), self.drives[drive].path)
+        local target = self.drives[drive].path
+        local ok, mounted = pcall(mount, concat({"/dev/", drive}), target)
+        if ok and mounted ~= false then
+            log.status("OK", "fs", "Mounted /dev/", drive, " at ", target)
+        else
+            log.status("FAILED", "fs", "Could not mount /dev/", drive, " at ", target)
+        end
     else
         self.drives[drive] = {
             path = "/",
             files = {},
             perms = {}
         }
-        log.info("fs", concat({"Root Drive: '", drive, "' Path: /"}))
+        log.status("OK", "fs", "Mounted root filesystem from /dev/", drive)
     end
 end
 
@@ -94,7 +99,7 @@ function filesystemLib.unmount_drive(self, rm_drive)
             error("ERROR! ROOT DRIVE CANNOT BE UNMOUNTED WHILE ON!")
         elseif drive == rm_drive then
             self.drives[drive] = nil
-            log.warn("fs", concat({"Drive: '", drive, "' was disconnected."}))
+            log.status("WARN", "fs", "Drive ", drive, " was removed")
         end
     end
 end

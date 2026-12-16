@@ -14,6 +14,7 @@ local log = require("log")
 
 local shell_func = filesystem.doFile("/bin/sh.lua")
 local _, shell = processLib.create("shell", shell_func)
+log.status("OK", "init", "Started Shell on tty1")
 
 -- Processes
 local processes = {

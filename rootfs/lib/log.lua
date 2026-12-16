@@ -10,6 +10,13 @@
 -- Lines are buffered and written by log.flush(), which the main loop calls
 -- once per tick. log.error() flushes straight away, so a crash still lands
 -- in the file.
+--
+-- Status lines, like systemd's at boot:
+--   log.status("OK", "net", "Found Network Card 1")
+--   log.status("FAILED", "fs", "Could not mount ", drive)
+--   log.status("WARN", "gpu", "Screen disconnected")
+-- go to the log like any other line, and are also queued for the screen:
+-- the shell shows them as "[  OK  ] Found Network Card 1".
 
 local log = {
     dir = "/var/log",
@@ -22,8 +29,13 @@ local log = {
     capture_print = true, -- send every print() to the log as well
     max_buffer = 200, -- flush early if this many lines pile up
     buffer = {},
-    started = false
+    started = false,
+    statuses = {}, -- status lines waiting for the screen: {state = "OK", text = "..."}
+    max_statuses = 100
 }
+
+-- The log level each status is written at.
+local STATUS_LEVELS = { OK = "INFO", FAILED = "ERROR", WARN = "WARN" }
 
 -- Local Functions --
 local concat, insert, tostring, select = table.concat, table.insert, tostring, select
@@ -131,5 +143,25 @@ function log.debug(source, ...) log.write("DEBUG", source, ...) end
 function log.info(source, ...) log.write("INFO", source, ...) end
 function log.warn(source, ...) log.write("WARN", source, ...) end
 function log.error(source, ...) log.write("ERROR", source, ...) end
+
+--- Writes a status line ("OK", "FAILED" or "WARN") and queues it for the screen.
+function log.status(state, source, ...)
+    log.write(STATUS_LEVELS[state] or "INFO", source, ...)
+    local parts = {}
+    for i = 1, select("#", ...) do
+        parts[i] = tostring((select(i, ...)))
+    end
+    insert(log.statuses, { state = state, text = concat(parts) })
+    if #log.statuses > log.max_statuses then
+        table.remove(log.statuses, 1)
+    end
+end
+
+--- Removes and returns the queued status lines, oldest first.
+function log.takeStatuses()
+    local taken = log.statuses
+    log.statuses = {}
+    return taken
+end
 
 return log

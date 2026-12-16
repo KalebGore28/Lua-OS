@@ -44,7 +44,7 @@ if _G.findClass == nil then
         end
         if not warned[name] then
             warned[name] = true
-            require("log").warn("findClass", "no class named '", tostring(name), "'")
+            require("log").status("WARN", "findClass", "No class named '", tostring(name), "'")
         end
         return nil
     end
