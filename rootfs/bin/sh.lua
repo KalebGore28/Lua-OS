@@ -26,6 +26,13 @@
 --   shell.width             the screen width in characters
 --   shell.tick()            wait one tick; false if Ctrl+C was pressed
 --   shell.sleep(seconds)    wait; false if Ctrl+C was pressed
+--   shell.fullscreen()      take the whole screen, like a terminal's
+--                           alternate screen; returns the screen (setText,
+--                           fill, getSize, flush)
+--   shell.readEvent()       full screen: wait for the next screen event,
+--                           {name, ...}; every key comes raw, Ctrl+C too
+--   shell.eventsWaiting()   full screen: how many events are queued
+--   shell.exitFullscreen()  give the screen back; the shell's output returns
 --
 -- Waiting commands: a command that takes time (ogg123, sleep) calls
 -- shell.tick() or shell.sleep() in a loop. The screen keeps updating while
@@ -233,6 +240,7 @@ return function(process)
     local dirty = true -- the screen needs redrawing
     local scroll = 0 -- how many lines the view is scrolled up from the bottom
     local last_tab = false -- the last key was Tab (a second Tab lists the matches)
+    local raw = nil -- events for a full-screen program, or nil when the shell has the screen
     local running = false -- a command is running
     local interrupted = false -- Ctrl+C was pressed while it ran
 
@@ -432,6 +440,10 @@ return function(process)
             error(path .. " doesn't return a command")
         end)
         running = false
+        if raw then
+            -- The program ended (or crashed) without giving the screen back.
+            raw, dirty = nil, true
+        end
         if interrupted then
             shell.print("^C")
             interrupted = false
@@ -461,9 +473,17 @@ return function(process)
         shell.env["?"] = runLine(words)
     end
 
+    --- Draws one row. A one-colour row is written once at full width (the
+    --- GPU T2 driver has a fast path for that); others are cleared first.
     local function drawLine(y, line)
+        if line and #line == 1 then
+            local text = line[1][1]
+            gpu:setText(0, y, text .. (" "):rep(width - #text), line[1][2], BG)
+            return
+        end
+        gpu:setText(0, y, (" "):rep(width), FG, BG)
         local x = 0
-        for _, span in ipairs(line) do
+        for _, span in ipairs(line or {}) do
             gpu:setText(x, y, span[1], span[2], BG)
             x = x + #span[1]
         end
@@ -486,7 +506,6 @@ return function(process)
     end
 
     local function draw()
-        gpu:fill(0, 0, width, height, " ", FG, BG)
         -- The screen shows the output followed by the prompt, scrolled so
         -- its last row is `scroll` lines above the bottom.
         local input_lines = inputLines()
@@ -495,6 +514,9 @@ return function(process)
         local first = math.max(1, last - height + 1)
         for i = first, last do
             drawLine(i - first, lines[i] or input_lines[i - #lines])
+        end
+        for y = last - first + 1, height - 1 do
+            drawLine(y, nil)
         end
         gpu:flush()
         dirty = false
@@ -740,6 +762,10 @@ return function(process)
     end
 
     local function handleEvent(e)
+        if raw then
+            insert(raw, e)
+            return
+        end
         if e[1] == "OnKeyChar" then
             -- e[2] is the character typed, e[3] the modifiers. Control
             -- characters (and Ctrl+key) come through OnKeyDown instead.
@@ -762,7 +788,7 @@ return function(process)
     --- Shows what changed since the last tick: new status lines, then the screen.
     local function refresh()
         printStatuses() -- hardware added or removed since the last tick
-        if dirty then
+        if dirty and not raw then
             draw()
         end
     end
@@ -776,6 +802,32 @@ return function(process)
             e = process:pullEvent()
         end
         return not interrupted
+    end
+
+    function shell.fullscreen()
+        raw = {}
+        return gpu
+    end
+
+    function shell.exitFullscreen()
+        raw, scroll, dirty = nil, 0, true
+    end
+
+    function shell.eventsWaiting()
+        return raw and #raw or 0
+    end
+
+    function shell.readEvent()
+        while #raw == 0 do
+            refresh()
+            coroutine.yield()
+            local e = process:pullEvent()
+            while e do
+                handleEvent(e)
+                e = process:pullEvent()
+            end
+        end
+        return remove(raw, 1)
     end
 
     function shell.sleep(seconds)

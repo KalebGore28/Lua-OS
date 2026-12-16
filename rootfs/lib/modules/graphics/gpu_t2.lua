@@ -28,6 +28,10 @@ end
 
 local BLACK, WHITE = {0, 0, 0, 1}, {1, 1, 1, 1}
 
+local function sameColor(a, b)
+    return a == b or (a[1] == b[1] and a[2] == b[2] and a[3] == b[3] and a[4] == b[4])
+end
+
 -- The text grid --------------------------------------------------------
 --
 -- Lua on a FicsIt-Networks computer is slow (about 75,000 simple steps a
@@ -67,7 +71,31 @@ local function paint(runs, from, to, c)
     if not placed then
         out[#out + 1] = {from, to, c}
     end
-    return out
+    -- Join neighbouring runs of the same colour, so rows keep few runs.
+    local merged = {out[1]}
+    for i = 2, #out do
+        local last, r = merged[#merged], out[i]
+        if sameColor(last[3], r[3]) then
+            merged[#merged] = {last[1], r[2], last[3]}
+        else
+            merged[#merged + 1] = r
+        end
+    end
+    return merged
+end
+
+--- True if columns from..to are already all colour c (nothing to paint).
+local function covered(runs, from, to, c)
+    for _, r in ipairs(runs) do
+        if r[1] <= from then
+            if r[2] >= to then
+                return sameColor(r[3], c)
+            end
+        else
+            return false
+        end
+    end
+    return false
 end
 
 function Grid:getSize()
@@ -103,8 +131,15 @@ function Grid:setText(x, y, text, fore, back)
         return
     end
     row.text = row.text:sub(1, x) .. text .. row.text:sub(to + 1)
-    row.fg = paint(row.fg, from, to, fore or WHITE)
-    row.bg = paint(row.bg, from, to, back or BLACK)
+    -- Most writes keep the colours already there (black on black, white
+    -- text on a cleared row): skip those, painting is the costly part.
+    fore, back = fore or WHITE, back or BLACK
+    if not covered(row.fg, from, to, fore) then
+        row.fg = paint(row.fg, from, to, fore)
+    end
+    if not covered(row.bg, from, to, back) then
+        row.bg = paint(row.bg, from, to, back)
+    end
 end
 
 function Grid:fill(x, y, w, h, char, fore, back)
@@ -138,8 +173,16 @@ function ops.newBuffer(object)
     return grid
 end
 
+-- Colour keys are cached per colour table: programs reuse the same few.
+local color_keys = setmetatable({}, {__mode = "k"})
+
 local function colorKey(c)
-    return ("%g,%g,%g,%g"):format(c[1] or 1, c[2] or 1, c[3] or 1, c[4] or 1)
+    local key = color_keys[c]
+    if not key then
+        key = ("%g,%g,%g,%g"):format(c[1] or 1, c[2] or 1, c[3] or 1, c[4] or 1)
+        color_keys[c] = key
+    end
+    return key
 end
 
 local function isBlack(c)

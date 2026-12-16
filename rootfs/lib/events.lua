@@ -103,12 +103,14 @@ end
 
 --- Waits up to `timeout` seconds for one event and hands it on.
 ---@param timeout number
+---@return number|nil milliseconds spent handling it, nil if none came
 function eventsLib.handleEvent(self, timeout)
     local packed = table.pack(pull(timeout))
     local name, sender = packed[1], packed[2]
     if name == nil then
-        return
+        return nil
     end
+    local started = computer.millis()
     local args = table.pack(select(3, table.unpack(packed, 1, packed.n)))
 
     local handled = gpuLib:gpuEvent(name, sender, table.unpack(args, 1, args.n))
@@ -131,6 +133,7 @@ function eventsLib.handleEvent(self, timeout)
         log.debug("events", handled and "" or "unhandled ", "'", name, "' from ", tostring(sender), " (",
             table.concat(shown, ", "), ")")
     end
+    return computer.millis() - started
 end
 
 return eventsLib

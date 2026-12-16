@@ -9,6 +9,9 @@ local gpuLib = {
 
 -- Local Functions --
 local insert, remove, listen, ignore = table.insert, table.remove, event.listen, event.ignore
+-- Colours used when a program gives none. Shared tables, so drivers can
+-- cache per colour (see gpu_t2).
+local DEFAULT_FG, DEFAULT_BG = {1, 1, 1, 1}, {0, 0, 0, 0}
 ---------------------
 
 -- The graphics subsystem. Drivers in /lib/modules/graphics hand it GPUs and
@@ -180,7 +183,7 @@ function gpuLib.add_lessor(self, owner)
     local gpu_table, buffer = getGPU(self)
     if gpu_table then
         local w, h = buffer:getSize()
-        buffer:fill(0, 0, w, h, "", {0, 0, 0, 0}, {0, 0, 0, 0})
+        buffer:fill(0, 0, w, h, "", DEFAULT_BG, DEFAULT_BG)
         local new_table = {
             count = #gpu_table.lessors + 1,
             owner = owner,
@@ -189,13 +192,13 @@ function gpuLib.add_lessor(self, owner)
         }
         -- GPU functions.
         function new_table.setText(self, x, y, text, fore, back)
-            fore = fore or {1, 1, 1, 1}
-            back = back or {0, 0, 0, 0}
+            fore = fore or DEFAULT_FG
+            back = back or DEFAULT_BG
             self.buffer:setText(x, y, text, fore, back)
         end
         function new_table.fill(self, x, y, w, h, char, fore, back)
-            fore = fore or {1, 1, 1, 1}
-            back = back or {0, 0, 0, 0}
+            fore = fore or DEFAULT_FG
+            back = back or DEFAULT_BG
             self.buffer:fill(x, y, w, h, char, fore, back)
         end
         function new_table.setSize(self, w, h)
@@ -219,7 +222,7 @@ function gpuLib.add_lessor(self, owner)
             local w, h = self.buffer:getSize()
             -- Always pass both colours: FicsIt-Networks crashes the whole game
             -- (not just the computer) when fill gets fewer than 7 arguments.
-            self.buffer:fill(0, 0, w, h, "", {0, 0, 0, 0}, {0, 0, 0, 0})
+            self.buffer:fill(0, 0, w, h, "", DEFAULT_BG, DEFAULT_BG)
         end
         function new_table.flush(self)
             self.flushed = true
