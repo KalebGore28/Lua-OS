@@ -207,6 +207,13 @@ function networkLib.receive(self, dev, from, port, ...)
     if not card then
         return
     end
+    -- FicsIt-Networks hands a broadcast back to the card that sent it. That
+    -- is this computer talking to itself, not another computer: ignore it.
+    -- (Traffic to localhost never goes through a card; see echo() and
+    -- lib/socket.lua.)
+    if self:isLocal(from) then
+        return
+    end
     if port == self.TCP_PORT then
         require("socket"):receiveSegment(card, from, ...)
         return

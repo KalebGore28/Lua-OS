@@ -6,6 +6,7 @@ local devices = require("devices")
 local gpuLib = require("gpu")
 local eventLib = require("events")
 local socketLib = require("socket")
+local powerLib = require("power")
 
 -- Process Lib
 local processLib = require("process")
@@ -45,6 +46,7 @@ local function main_loop()
         socketLib:tick() -- TCP timers, and segments to this computer
         gpuLib:buffer_flush()
         log.flush()
+        powerLib:tick() -- a shutdown or reboot that is due
     end
 end
 

@@ -8,6 +8,10 @@
 --   $NAME ${NAME} $?  shell variables ($? is the last exit status)
 --   ~  ~/path         at the start of a word: $HOME
 --
+-- Output redirection works like bash's: "command > FILE" writes what the
+-- command prints to FILE (emptying it first), ">> FILE" adds to the end.
+-- Lua-OS has one output stream, so error messages go to the file as well.
+--
 -- Job control works like bash's:
 --   command &         runs it in the background: "[1] 5" (job number, PID)
 --   Ctrl+Z            stops the foreground command
@@ -33,6 +37,7 @@
 --   shell.resolve(path)     turn a path into an absolute one
 --   shell.setCwd(path)      change folder; updates PWD and OLDPWD
 --   shell.width             the screen width in characters
+--   shell.isatty()          false when the output goes to a file (> or >>)
 --   shell.tick()            wait one tick; false if Ctrl+C was pressed
 --   shell.sleep(seconds)    wait; false if Ctrl+C was pressed
 --   shell.readLine()        a line the user typed (and pressed Enter on), or
@@ -187,6 +192,96 @@ local function splitWords(line, vars)
     return words
 end
 
+--- Takes the output redirections (> FILE and >> FILE) out of a command line,
+--- as bash does before splitting it into words. A quoted or escaped > is
+--- left alone. Returns the rest of the line and the redirections
+--- {{append = bool, target = text}}, or nil and a syntax error.
+local function takeRedirects(line)
+    local rest, redirects = {}, {}
+    local i, n = 1, #line
+    local quote = nil
+    while i <= n do
+        local c = line:sub(i, i)
+        if quote then
+            insert(rest, c)
+            if c == quote then
+                quote = nil
+            elseif c == "\\" and quote == '"' and i < n then
+                insert(rest, line:sub(i + 1, i + 1))
+                i = i + 1
+            end
+            i = i + 1
+        elseif c == "\\" then
+            insert(rest, line:sub(i, i + 1))
+            i = i + 2
+        elseif c == "'" or c == '"' then
+            quote = c
+            insert(rest, c)
+            i = i + 1
+        elseif c == ">" then
+            local append = line:sub(i + 1, i + 1) == ">"
+            i = i + (append and 2 or 1)
+            while i <= n and line:sub(i, i):match("%s") do
+                i = i + 1
+            end
+            -- The target is one word; quotes are allowed in it.
+            local start, q = i, nil
+            while i <= n do
+                local d = line:sub(i, i)
+                if q then
+                    if d == q then
+                        q = nil
+                    elseif d == "\\" and q == '"' then
+                        i = i + 1
+                    end
+                elseif d == "'" or d == '"' then
+                    q = d
+                elseif d == "\\" then
+                    i = i + 1
+                elseif d:match("[%s<>&|;]") then
+                    break
+                end
+                i = i + 1
+            end
+            local target = line:sub(start, i - 1)
+            if target == "" then
+                local token = line:sub(i, i)
+                return nil, "syntax error near unexpected token `" .. (token == "" and "newline" or token) .. "'"
+            end
+            insert(redirects, {append = append, target = target})
+            insert(rest, " ")
+        else
+            insert(rest, c)
+            i = i + 1
+        end
+    end
+    return concat(rest), redirects
+end
+
+--- Where a redirected command's output goes: a file. print() and
+--- printSpans() write lines to it (colours dropped); close() finishes it.
+local function fileSink(f)
+    local sink = {}
+    function sink.print(...)
+        local parts = {}
+        for i = 1, select("#", ...) do
+            parts[i] = tostring((select(i, ...)))
+        end
+        f:write(concat(parts, " ") .. "\n")
+    end
+    function sink.printSpans(spans)
+        local parts = {}
+        for i, span in ipairs(spans) do
+            parts[i] = tostring(span[1])
+        end
+        f:write(concat(parts) .. "\n")
+    end
+    function sink.close()
+        pcall(f.close, f)
+    end
+    return sink
+end
+
 --- Resolves "." and ".." in an absolute path.
 local function normalize(path)
     local parts = {}
@@ -260,6 +355,7 @@ return function(process)
     local stdin_eof = false -- Ctrl+D was pressed on an empty line
     local refresh, handleEvent -- defined further down
     local addJob, newJob, waitForeground -- the job functions below
+    local openRedirect -- for > and >>, below
 
     local shell = {
         width = width,
@@ -355,6 +451,11 @@ return function(process)
             local tag = STATUS_TAGS[status.state] or {status.state, FG}
             shell.printSpans({{"[", FG}, tag, {"] " .. status.text, FG}})
         end
+    end
+
+    --- True if output goes to the screen (false when redirected to a file).
+    function shell.isatty()
+        return true
     end
 
     function shell.resolve(path)
@@ -532,8 +633,11 @@ return function(process)
             job.status = tonumber(result) or 0
         end
         -- Like Linux closing a finished program's files: sockets it left
-        -- open are closed.
+        -- open are closed, and so is the file its output went to.
         require("socket"):closeOwnedBy(job)
+        if job.out then
+            job.out.close()
+        end
         if fg == job then
             if raw then
                 -- The program ended (or crashed) without giving the screen back.
@@ -550,6 +654,9 @@ return function(process)
         job.co = nil
         job.state, job.status, job.signal = "Done", 137, "Killed"
         require("socket"):closeOwnedBy(job)
+        if job.out then
+            job.out.close()
+        end
         if fg == job then
             fg = nil
         end
@@ -610,6 +717,27 @@ return function(process)
     --- and input that belong to the job.
     local function jobApi(job)
         local api = setmetatable({}, {__index = shell})
+
+        -- Output goes to the screen, or to the file given with > or >>.
+        function api.isatty()
+            return job.out == nil
+        end
+
+        function api.print(...)
+            if job.out then
+                job.out.print(...)
+            else
+                shell.print(...)
+            end
+        end
+
+        function api.printSpans(spans)
+            if job.out then
+                job.out.printSpans(spans)
+            else
+                shell.printSpans(spans)
+            end
+        end
 
         function api.tick()
             coroutine.yield()
@@ -893,25 +1021,64 @@ return function(process)
 
     --- Runs one command line and returns its exit status. With `background`
     --- (a line ending in &) it starts the command as a job and returns.
-    local function runLine(words, line, background)
+    local function runLine(words, line, background, output)
         local name = remove(words, 1)
         if builtins[name] then
-            return builtins[name](words)
+            if not output then
+                return builtins[name](words)
+            end
+            local print, printSpans, isatty = shell.print, shell.printSpans, shell.isatty
+            shell.print, shell.printSpans = output.print, output.printSpans
+            shell.isatty = function()
+                return false
+            end
+            local ok, status = pcall(builtins[name], words)
+            shell.print, shell.printSpans, shell.isatty = print, printSpans, isatty
+            output.close()
+            if not ok then
+                shell.print("sh: " .. name .. ": " .. tostring(status))
+                return 1
+            end
+            return status
         end
 
         local path = findCommand(name)
         if not path then
+            if output then
+                output.close()
+            end
             shell.print(name .. ": command not found")
             return 127
         end
 
         local job = newJob(name, path, words, line)
+        job.out = output
         if background then
             addJob(job)
             shell.print(("[%d] %d"):format(job.id, job.pid))
             return 0
         end
         return waitForeground(job)
+    end
+
+    --- Opens the file of one redirection. Returns the file, or nil and an
+    --- error like bash's.
+    function openRedirect(redirect)
+        local names = splitWords(redirect.target, shell.env)
+        if #names ~= 1 then
+            return nil, redirect.target .. ": ambiguous redirect"
+        end
+        local path = shell.resolve(names[1])
+        if filesystem.isDir(path) then
+            return nil, names[1] .. ": Is a directory"
+        end
+        -- "a" may not create a file, so a new file is opened with "w".
+        local mode = redirect.append and filesystem.isFile(path) and "a" or "w"
+        local ok, f = pcall(filesystem.open, path, mode)
+        if not ok or not f then
+            return nil, names[1] .. ": No such file or directory"
+        end
+        return f
     end
 
     local function run(line)
@@ -930,15 +1097,44 @@ return function(process)
         if before and not before:match("[&\\]$") then
             command_line, background = before, true
         end
-        local words = splitWords(command_line, shell.env)
-        if #words == 0 then
+        local stripped, redirects = takeRedirects(command_line)
+        if not stripped then
+            shell.print("sh: " .. redirects)
+            shell.env["?"] = 2
+            return
+        end
+        local words = splitWords(stripped, shell.env)
+        if #words == 0 and #redirects == 0 then
             if background then
                 shell.print("sh: syntax error near unexpected token `&'")
                 shell.env["?"] = 2
             end
             return
         end
-        shell.env["?"] = runLine(words, (command_line:gsub("^%s+", "")), background)
+        -- Open the files like bash: each is created (or emptied for >); the
+        -- last one gets the output.
+        local output
+        for _, redirect in ipairs(redirects) do
+            local f, err = openRedirect(redirect)
+            if not f then
+                if output then
+                    output.close()
+                end
+                shell.print("sh: " .. err)
+                shell.env["?"] = 1
+                return
+            end
+            if output then
+                output.close()
+            end
+            output = fileSink(f)
+        end
+        if #words == 0 then
+            output.close() -- "> file" alone just creates (or empties) the file
+            shell.env["?"] = 0
+            return
+        end
+        shell.env["?"] = runLine(words, (command_line:gsub("^%s+", "")), background, output)
     end
 
     --- Draws one row. A one-colour row is written once at full width (the

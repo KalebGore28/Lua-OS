@@ -30,7 +30,8 @@ local function printColumns(names, shell, one_per_line)
     if n == 0 then
         return
     end
-    if one_per_line then
+    -- Like GNU ls, one name per line when the output isn't the screen.
+    if one_per_line or (shell.isatty and not shell.isatty()) then
         for _, name in ipairs(names) do
             shell.print(name)
         end
