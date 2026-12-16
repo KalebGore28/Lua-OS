@@ -1,9 +1,8 @@
-local function main(args)
-    local argparse = require("argparse")
-    local parser = argparse("cd", "Change directory")
-    parser:argument("path", "Path you want to enter.")
-    local stat, args, print_lines = pcall(function() return parser:parse(args), print_lines end)
-    print(table.unpack(print_lines))
+-- bin/cd.lua
+-- cd [folder]   changes the current folder (back to the OS folder by default).
+return function(args, shell)
+    local ok, err = shell.setCwd(args[1] or OS_ROOT)
+    if not ok then
+        shell.print("cd: " .. err)
+    end
 end
-
-return main

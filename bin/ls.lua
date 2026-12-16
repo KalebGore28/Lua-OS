@@ -1,25 +1,26 @@
-local function main(args)
-    local argparse = require("argparse")
-    local parser = argparse("ls", "List information about the FILEs (the current directory by default).")
-    parser:argument("path", "Path you want to ls.")
-    local stat, args, print_lines = pcall(function() return parser:parse(args), print_lines end)
-    local list_path = args['path']
-
-    if filesystem.exists(list_path) then
-        local tree = {}
-        for _, p in ipairs(filesystem.children(list_path)) do
-            if filesystem.isDir(list_path .. '/' .. p) then
-                table.insert(tree, 1, p .. '/')
-            elseif filesystem.isFile(list_path .. '/' .. p) then
-                table.insert(tree, p)
-            end
+-- bin/ls.lua
+-- ls [folder]   lists a folder (the current one by default), folders first.
+return function(args, shell)
+    local path = shell.resolve(args[1])
+    if not filesystem.isDir(path) then
+        shell.print("ls: no such folder: " .. path)
+        return
+    end
+    local prefix = path == "/" and "/" or path .. "/"
+    local folders, files = {}, {}
+    for _, name in ipairs(filesystem.children(path)) do
+        if filesystem.isDir(prefix .. name) then
+            table.insert(folders, name .. "/")
+        else
+            table.insert(files, name)
         end
-        for _, p in ipairs(tree) do
-            print(p)
-        end
-    else
-        print("No such directory found: " .. list_path)
+    end
+    table.sort(folders)
+    table.sort(files)
+    for _, name in ipairs(folders) do
+        shell.print(name)
+    end
+    for _, name in ipairs(files) do
+        shell.print(name)
     end
 end
-
-return main
