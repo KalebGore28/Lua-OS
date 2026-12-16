@@ -5,7 +5,9 @@
 -- UDP ports nobody is talking to yet), -a both. Addresses are shown as host
 -- names, the closest thing to IP addresses here; -n shows card addresses
 -- instead. Sockets come from lib/socket.lua. Each command the shell runs has
--- its own PID, shown by -p.
+-- its own PID, shown by -p. Recv-Q is bytes not read yet (for a listener:
+-- connections waiting for accept); Send-Q is bytes not acknowledged yet (for
+-- a listener: the backlog).
 local command = require("command")
 local network = require("network")
 local socket = require("socket")
@@ -47,26 +49,6 @@ local function peerName(entry, numeric)
     return network:nameOf(entry.peer) or entry.peer
 end
 
---- Bytes waiting to be read (for a listener: connections waiting to be
---- accepted, as on Linux).
-local function recvQ(entry)
-    local sock = entry.socket
-    if entry.state == "LISTEN" then
-        return #sock.pending
-    end
-    local bytes = 0
-    for _, item in ipairs(sock.inbox or {}) do
-        if type(item) == "table" then
-            for i = 1, item.n do
-                bytes = bytes + #tostring(item[i])
-            end
-        else
-            bytes = bytes + #item
-        end
-    end
-    return bytes
-end
-
 local function wanted(opts, entry)
     local any_proto = not opts.tcp and not opts.udp
     if not (any_proto or (opts.tcp and entry.netid == "tcp") or (opts.udp and entry.netid == "udp")) then
@@ -94,7 +76,7 @@ function ss.run(opts, shell)
             if opts.processes and entry.owner then
                 process = ('users:(("%s",pid=%d))'):format(entry.owner.name, entry.owner.pid)
             end
-            rows[#rows + 1] = {entry.netid, entry.state, tostring(recvQ(entry)), "0",
+            rows[#rows + 1] = {entry.netid, entry.state, tostring(entry.recv_q), tostring(entry.send_q),
                                localName(entry, opts.numeric) .. ":" .. entry.local_port,
                                peerName(entry, opts.numeric) .. ":" .. (entry.peer_port or "*"),
                                opts.processes and process or nil}

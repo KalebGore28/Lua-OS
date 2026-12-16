@@ -28,14 +28,18 @@ local millis = computer.millis
 --                                      broadcast at boot to announce a computer
 --       "echo-request", ID, SEQ        ping; answered with an echo-reply
 --       "echo-reply", ID, SEQ
+--   - Port TCP_PORT (6) carries TCP, handled by lib/socket.lua; any other
+--     port is a program's UDP socket.
 --   - What is learned is kept in self.neighbours (see `ip neigh`).
 --   - /etc/hosts can name addresses by hand: "ADDRESS NAME [ALIASES...]".
 --
 -- self.netcards: {dev, object, nick, sockets = {[port] = {process = process}}}
 -- self.neighbours: {name, address, card, updated}, newest first
 
--- The port Lua-OS's own traffic (name lookups and ping) uses.
+-- The ports Lua-OS's own traffic uses, numbered like IP protocols: 1 (ICMP)
+-- for name lookups and ping, 6 for TCP (lib/socket.lua).
 networkLib.PORT = 1
+networkLib.TCP_PORT = 6
 -- A neighbour not heard from for this long is shown as STALE.
 networkLib.REACHABLE_MS = 30000
 
@@ -106,6 +110,7 @@ function networkLib.addCard(self, dev)
     local card = dev.object
     card:closeAll()
     card:open(self.PORT)
+    card:open(self.TCP_PORT)
     listen(card)
     local has_id, id = pcall(function()
         return card.id
@@ -202,7 +207,10 @@ function networkLib.receive(self, dev, from, port, ...)
     if not card then
         return
     end
-    if port ~= self.PORT then
+    if port == self.TCP_PORT then
+        require("socket"):receiveSegment(card, from, ...)
+        return
+    elseif port ~= self.PORT then
         -- Any other port is a program's (UDP, see lib/socket.lua).
         require("socket"):receiveUdp(card, from, port, ...)
         return
@@ -229,8 +237,6 @@ function networkLib.receive(self, dev, from, port, ...)
         pcall(card.object.send, card.object, from, self.PORT, "echo-reply", a, b)
     elseif kind == "echo-reply" then
         replies[tostring(a) .. ":" .. tostring(b)] = millis()
-    elseif kind == "tcp" then
-        require("socket"):receiveTcp(card, from, a, b, select(4, ...))
     end
 end
 

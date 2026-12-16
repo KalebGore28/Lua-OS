@@ -5,6 +5,7 @@
 local devices = require("devices")
 local gpuLib = require("gpu")
 local eventLib = require("events")
+local socketLib = require("socket")
 
 -- Process Lib
 local processLib = require("process")
@@ -41,6 +42,7 @@ local function main_loop()
 
         devices:scan()
         processLib:handle(processes)
+        socketLib:tick() -- TCP timers, and segments to this computer
         gpuLib:buffer_flush()
         log.flush()
     end

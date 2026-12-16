@@ -8,8 +8,9 @@
 -- it doesn't read the keyboard, so it can run in the background:
 -- nc -dl 1234 &
 --
--- Without -u it makes a TCP-like connection (see lib/socket.lua): a port
--- nothing listens on is refused, and either side closing ends it. With -u it
+-- Without -u it makes a TCP connection (see lib/socket.lua): a port nothing
+-- listens on is refused, lost messages are sent again, and either side
+-- closing ends it. With -u it
 -- uses FicsIt-Networks' own ports directly, so it can also talk to plain FIN
 -- scripts that send on a port. Those ports have no source port, so both
 -- sides use PORT, and two nc -u on one computer can't share a port.
@@ -60,16 +61,15 @@ local function printText(shell, partial, text)
 end
 
 --- Passes typed lines to the connection and prints what arrives, until
---- either side closes it. Returns an exit status, or nil to carry on.
+--- either side closes it, then closes it. Returns an exit status, or nil.
 local function chat(shell, opts, conn)
-    local partial = ""
+    local partial, status = "", nil
     while true do
         local data = conn:receive()
-        while data do
+        if data then
             partial = printText(shell, partial, data)
-            data = conn:receive()
         end
-        if conn.state ~= "open" then
+        if conn.error or conn:eof() then
             break
         end
         local line, eof
@@ -85,21 +85,23 @@ local function chat(shell, opts, conn)
             line, eof = shell.readLine()
         end
         if eof then
-            conn:close()
             break
         end
         if not shell.tick() then
-            conn:close()
-            return command.INTERRUPTED
+            status = command.INTERRUPTED
+            break
         end
     end
     if partial ~= "" then
         shell.print(partial)
     end
-    if conn.state == "reset" then
-        shell.print("nc: Connection reset by peer")
-        return command.FAILURE
+    if conn.error then
+        shell.print("nc: " .. conn.error)
+        status = status or command.FAILURE
     end
+    -- Like Linux closing the socket: the kernel finishes the close (FIN).
+    conn:close()
+    return status
 end
 
 --- Joins the values of a UDP message for printing.
@@ -244,19 +246,19 @@ local function connect(shell, opts, host, port)
         return command.FAILURE
     end
     local deadline = millis() + (opts.timeout or DEFAULT_TIMEOUT) * 1000
-    while conn.state == "connecting" do
+    while conn:connecting() do
         if not shell.tick() then
             conn:close()
             return command.INTERRUPTED
         end
-        if millis() >= deadline then
+        if conn:connecting() and millis() >= deadline then
             conn:close()
             shell.print(("nc: connect to %s port %d (%s) failed: Connection timed out"):format(host, port, proto))
             return command.FAILURE
         end
     end
-    if conn.state ~= "open" then
-        shell.print(("nc: connect to %s port %d (%s) failed: Connection refused"):format(host, port, proto))
+    if conn.error then
+        shell.print(("nc: connect to %s port %d (%s) failed: %s"):format(host, port, proto, conn.error))
         return command.FAILURE
     end
     if opts.verbose or opts.zero then
@@ -267,10 +269,8 @@ local function connect(shell, opts, host, port)
         return
     end
     local ok, status = pcall(chat, shell, opts, conn)
-    if conn.state == "open" or conn.state == "connecting" then
-        conn:close()
-    end
     if not ok then
+        conn:close()
         error(status, 0)
     end
     return status
