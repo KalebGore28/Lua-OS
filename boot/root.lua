@@ -1,3 +1,6 @@
+-- boot/root.lua
+-- Starts the shell, then runs the main loop for good.
+
 -- Hardware Libs
 local filesystemLib = require("filesystem")
 local internetLib = require("internet")
@@ -9,9 +12,8 @@ local eventLib = require("events")
 local processLib = require("process")
 local log = require("log")
 
--- Thread Functions
-local shell_func = filesystem.doFile("/root/Lua-OS/run/shell.lua")
-local _, shell = processLib.create("shell", shell_func, _ENV, 1) -- immediate root perms temporary
+local shell_func = filesystem.doFile(OS_ROOT .. "/bin/shell.lua")
+local _, shell = processLib.create("shell", shell_func)
 
 -- Processes
 local processes = {

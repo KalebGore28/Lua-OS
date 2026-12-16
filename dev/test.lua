@@ -18,10 +18,11 @@ local fin = require("fin")
 -- Set up what the EEPROM would have done, then load the OS's require().
 fin.install({ max_ticks = 0 })
 _G.root_uuid = fin.ROOT_UUID
+_G.OS_ROOT = "/root/Lua-OS"
 filesystem.mount("/dev/" .. fin.ROOT_UUID, "/root")
-filesystem.doFile("/root/Lua-OS/boot/1_basefuncs.lua")
+filesystem.doFile(OS_ROOT .. "/boot/globals.lua")
 
--- 1_basefuncs replaces os with a tiny table; luaunit still needs the real one.
+-- globals.lua replaces os with a tiny table; luaunit still needs the real one.
 setmetatable(_G.os, { __index = host_os })
 
 _G.fin = fin

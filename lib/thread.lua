@@ -1,175 +1,139 @@
-local threadLib = {}
+-- lib/thread.lua
+-- Threads are coroutines that the OS resumes once per tick.
+--
+--   local ok, t = threadLib.create("name", function(thread, a, b)
+--       while true do
+--           local event = thread:pullEvent() -- nil when there is none
+--           coroutine.yield()                -- give up the rest of this tick
+--       end
+--   end, a, b)
+--
+-- There is no sandboxing: FicsIt-Networks has no debug.getupvalue or
+-- debug.upvaluejoin, so a thread can't be given its own globals. Every thread
+-- shares the computer's global environment.
+
 local log = require("log")
 
+local threadLib = {}
+
 -- Local Functions --
-local insert, remove, pack, resume, status, create, yield, traceback, setupvalue = table.insert, table.remove,
-    table.pack, coroutine.resume, coroutine.status, coroutine.create, coroutine.yield, debug.traceback, debug.setupvalue
-local getupvalue, upvaluejoin = debug.getupvalue, debug.upvaluejoin
+local insert, remove, pack, unpack = table.insert, table.remove, table.pack, table.unpack
+local create, resume, status, traceback = coroutine.create, coroutine.resume, coroutine.status, debug.traceback
 ---------------------
 
---- Gives one function its own _ENV.
--- All functions loaded from the same file share a single _ENV slot, so
--- setting it with debug.setupvalue would change the environment of the whole
--- file. upvaluejoin points just this function at a new slot instead.
-local function setFunctionEnv(func, env)
-    if not getupvalue then
-        -- FicsIt-Networks has no debug.getupvalue, so the _ENV slot can't be
-        -- looked up. Assume it is upvalue 1, as the original code did.
-        if upvaluejoin then
-            upvaluejoin(func, 1, function()
-                return env
-            end, 1)
-            return true
-        elseif setupvalue then
-            setupvalue(func, 1, env)
-            return true
-        end
-        log.warn("thread", "debug library has no way to set _ENV; thread shares the global environment")
-        return false
-    end
-    local i = 1
-    while true do
-        local name = getupvalue(func, i)
-        if name == nil then
-            return false -- the function uses no globals
-        end
-        if name == "_ENV" then
-            if upvaluejoin then
-                upvaluejoin(func, i, function()
-                    return env
-                end, 1)
-            else
-                setupvalue(func, i, env) -- older behaviour if upvaluejoin is unavailable
-            end
-            return true
-        end
-        i = i + 1
-    end
+-- How many times a crashing thread is started again before it is killed.
+local AUTO_RESTARTS = 5
+
+local Thread = {}
+Thread.__index = Thread
+
+-- (Re)creates the coroutine so the next resume starts the function from the top.
+local function start(self)
+    self.cothread = create(self.func)
+    self.isFirstStart = true
 end
 
---- Creates a new thread.
+--- Creates a new thread. The function is called as func(thread, ...).
 ---@param name string
----@param cofunc function
----@param threadEnv table
+---@param func function
 ---@vararg any
 ---@return boolean, string|table
-function threadLib.create(name, cofunc, threadEnv, ...)
-    -- Validate Checks
-    if type(cofunc) ~= "function" then
+function threadLib.create(name, func, ...)
+    if type(func) ~= "function" then
         return false, "Thread must have a function."
     end
     if type(name) ~= "string" or name == "" then
         name = "ThreadNoName"
     end
-    -- Pre _ENV Setup(that dont require self)
-    if not threadEnv then
-        threadEnv = {
-            coroutine = {},
-            pairs = pairs
-        }
-    end
-    threadEnv.coroutine = threadEnv.coroutine or {}
-    threadEnv.coroutine.yield = function()
-        local event = yield()
-        return event
-    end
-    setFunctionEnv(cofunc, threadEnv)
-    -- Thread Table
-    local thread = {
-        -- General props
+    local thread = setmetatable({
         name = name,
-        cofunc = cofunc,
-        _env = threadEnv,
-        cothread = create(cofunc),
+        func = func,
+        params = pack(...),
         events = {},
-        params = pack(...) or {},
-        autoRestarts = 5,
-        -- Boolean props
+        autoRestarts = AUTO_RESTARTS,
         isAlive = true,
         isSuspended = false,
         isRestartable = true,
-        isFirstStart = true,
-        -- Stats
-        -- uptime = 0,
-        -- execCycleTime = 0,
-        logs = {},
-        debug = {}
-    }
-    local meta = {
-        __name = "Thread " .. name
-    }
-    --- Resumes the thread.
-    function thread.resume(self)
-        if not self.isAlive then
-            return self:status()
-        end
+        logs = {}
+    }, Thread)
+    start(thread)
+    insert(thread.logs, {"Success:\tThread created."})
+    return true, thread
+end
 
-        local events = {}
-        if self.isFirstStart then
-            events = self.params
-            self.isFirstStart = false
-            -- _ENV Setup(that requires self)
-            threadEnv.pullEvent = function()
-                local _event = self.events[1] or {}
-                remove(self.events, 1)
-                return _event
-            end
-        else
-            events = self.events
-        end
+--- Runs the thread until it yields.
+---@return boolean false once the thread is dead
+function Thread:resume()
+    if not self.isAlive then
+        return false
+    end
 
-        local return_table = pack(resume(self.cothread, events))
-        if status(self.cothread) == "dead" then
-            insert(self.logs, {"ERROR!!: ", return_table[2], "\n", traceback(self.cothread)})
-            log.error("thread:" .. self.name, return_table[2], "\n", traceback(self.cothread))
-            if self.isRestartable and self.autoRestarts ~= 0 then
-                self:restart()
-            else
-                self:kill()
-                return false
-            end
-        end
+    local ok, err
+    if self.isFirstStart then
+        self.isFirstStart = false
+        ok, err = resume(self.cothread, self, unpack(self.params, 1, self.params.n))
+    else
+        ok, err = resume(self.cothread)
+    end
+
+    if status(self.cothread) ~= "dead" then
         return true
     end
-
-    --- Suspends the thread.
-    function thread.suspend(self)
-        -- Currently no function to unsuspend thread and resume() currently ignores suspend flag
-        self.isSuspended = true
-        insert(self.logs, {"Success:\tThread has been suspended."})
+    if ok then
+        -- The function returned: the thread is finished.
+        self:kill()
+        return false
     end
 
-    --- Restarts the thread.
-    function thread.restart(self)
-        self.cothread = create(self.cofunc)
-        self.isAlive = true
-        self.isSuspended = false
-        self.isFirstStart = true
-        self.autoRestarts = 5
-        self.logs = {}
-        insert(self.logs, {"Success:\tThread has been restarted."})
+    local trace = traceback(self.cothread, tostring(err))
+    insert(self.logs, {"ERROR!!: ", trace})
+    log.error("thread:" .. self.name, trace)
+    if self.isRestartable and self.autoRestarts > 0 then
+        self.autoRestarts = self.autoRestarts - 1
+        start(self)
+        return true
     end
+    self:kill()
+    return false
+end
 
-    --- Kills the thread.
-    function thread.kill(self)
-        self.isAlive = false
-        insert(self.logs, {"Success:\tThread has been killed."})
-    end
+--- Returns the oldest event pushed to the thread, or nil if there is none.
+---@return table|nil
+function Thread:pullEvent()
+    return remove(self.events, 1)
+end
 
-    --- Returns the status of the thread.
-    function thread.status(self)
-        return status(self.cothread)
-    end
+--- Queues an event for the thread.
+---@vararg any
+function Thread:pushEvent(...)
+    insert(self.events, pack(...))
+end
 
-    --- Pushes an event to the thread.
-    ---@param ... any
-    function thread.pushEvent(self, ...)
-        local new_event = {...}
-        insert(self.events, new_event)
-    end
-    insert(thread.logs, {"Success:\tThread created."})
-    setmetatable(thread, meta)
-    return true, thread
+--- Marks the thread as suspended. Nothing resumes it differently yet.
+function Thread:suspend()
+    self.isSuspended = true
+    insert(self.logs, {"Success:\tThread has been suspended."})
+end
+
+--- Starts the thread again from the top.
+function Thread:restart()
+    start(self)
+    self.isAlive = true
+    self.isSuspended = false
+    self.autoRestarts = AUTO_RESTARTS
+    self.logs = {}
+    insert(self.logs, {"Success:\tThread has been restarted."})
+end
+
+--- Stops the thread for good.
+function Thread:kill()
+    self.isAlive = false
+    insert(self.logs, {"Success:\tThread has been killed."})
+end
+
+--- Returns the coroutine's status: "suspended", "running" or "dead".
+function Thread:status()
+    return status(self.cothread)
 end
 
 return threadLib

@@ -1,49 +1,37 @@
--- Code credit goes to @Panakotta00
-local bootEntries = {}
-local bootOrder = {}
-local bootFolder = "/root/Lua-OS/boot"
+-- boot/run.lua
+-- The EEPROM mounts the OS drive at /root and runs this file. It runs each
+-- boot step below, in order, from this folder.
+--
+--   globals   require(), standard library replacements, findClass
+--   hardware  finds drives, cards, GPUs and screens
+--   root      starts the shell and runs the main loop (never returns)
 
--- local functions--
-local insert, sort, concat, childs, path, doFile = table.insert, table.sort, table.concat, filesystem.children,
-    filesystem.path, filesystem.doFile
--------------------
+_G.OS_ROOT = "/root/Lua-OS"
 
-for _, child in pairs(childs(bootFolder)) do
-    local num = child:match("^(%d+)_.+$")
-    if num then
-        num = tonumber(num)
-        local entries = bootEntries[num]
-        if not entries then
-            entries = {}
-            bootEntries[num] = entries
-            insert(bootOrder, num)
-        end
-        insert(entries, child)
-    end
-end
-sort(bootOrder)
+local STEPS = {"globals", "hardware", "root"}
 
--- The logger needs the custom require from 1_basefuncs, so it starts after that script.
+local concat, tostring = table.concat, tostring
 local log
-for _, num in pairs(bootOrder) do
-    for _, entry in pairs(bootEntries[num]) do
-        local path = path(bootFolder, entry)
-        local message = concat({"Running boot-script '", path, "'"})
+
+for _, step in ipairs(STEPS) do
+    local path = OS_ROOT .. "/boot/" .. step .. ".lua"
+    if log then
+        log.info("boot", "Running '", path, "'")
+    else
+        print("Running '" .. path .. "'")
+    end
+
+    local ok, err = xpcall(filesystem.doFile, debug.traceback, path)
+    if not ok then
         if log then
-            log.info("boot", message)
-        else
-            print(message)
+            log.error("boot", "'", path, "' failed:\n", err)
         end
-        local ok, err = xpcall(doFile, debug.traceback, path)
-        if not log and type(_G.require) == "table" then
-            log = require("log")
-            log.start()
-        end
-        if not ok then
-            if log then
-                log.error("boot", "'", path, "' failed:\n", err)
-            end
-            computer.panic(concat({"Boot script '", path, "' failed: ", tostring(err)}))
-        end
+        computer.panic(concat({"Boot step '", step, "' failed: ", tostring(err)}))
+    end
+
+    -- The logger needs require(), which the globals step sets up.
+    if step == "globals" then
+        log = require("log")
+        log.start()
     end
 end

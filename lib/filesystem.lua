@@ -63,8 +63,12 @@ end
 function filesystemLib.mount_drive(self, drive)
     if drive ~= root_uuid then
         local UniqueID = sub(drive, 1, 5)
+        local media = OS_ROOT .. "/media"
+        if not filesystem.isDir(media) then
+            filesystem.createDir(media)
+        end
         self.drives[drive] = {
-            path = concat({"/root/Lua-OS/media/", UniqueID}),
+            path = concat({media, "/", UniqueID}),
             files = {},
             perms = {}
         }

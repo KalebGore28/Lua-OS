@@ -1,22 +1,28 @@
+-- boot/globals.lua
+-- Sets up require() for the OS's own libraries, the replacement standard
+-- libraries, and fixes for API differences between FicsIt-Networks versions.
+
+-- require("name") loads OS_ROOT/lib/name.lua once and caches what it returns.
 local require = {
     cached_lib = {},
-    dir = "/root/Lua-OS/lib/"
+    dir = OS_ROOT .. "/lib/"
 }
 
-local meta = {
+setmetatable(require, {
     __call = function(self, name)
-        local path = rawget(self, "dir") .. name .. ".lua"
-        if filesystem.isFile(path) then
-            if not rawget(self.cached_lib, name) then
-                rawset(self.cached_lib, name, filesystem.doFile(path))
-            end
-            return rawget(self.cached_lib, name)
+        local cached = rawget(self.cached_lib, name)
+        if cached ~= nil then
+            return cached
         end
-        print("Loading " .. name .. "...")
+        local path = rawget(self, "dir") .. name .. ".lua"
+        if not filesystem.isFile(path) then
+            error("module '" .. tostring(name) .. "' not found at " .. path, 2)
+        end
+        local lib = filesystem.doFile(path)
+        rawset(self.cached_lib, name, lib)
+        return lib
     end
-}
-
-setmetatable(require, meta)
+})
 
 -- Global modules
 _G.require = require

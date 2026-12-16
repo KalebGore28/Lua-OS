@@ -1,6 +1,7 @@
--- Tests for lib/thread.lua.
+-- Tests for lib/thread.lua and lib/process.lua.
 local lu = luaunit
 local threadLib = require("thread")
+local processLib = require("process")
 local log = require("log")
 
 TestThread = {}
@@ -22,54 +23,51 @@ function TestThread:testCreateNeedsAFunction()
     lu.assertStrContains(err, "must have a function")
 end
 
-function TestThread:testEnvOnlyAffectsTheThreadFunction()
-    local env = {}
-    local function sibling()
-        return filesystem
-    end
-    threadLib.create("env", function()
-        marker = true
-    end, env)
-    -- Another function from the same file still sees the normal globals.
-    lu.assertNotNil(sibling())
-    lu.assertNil(rawget(_G, "marker"))
-end
-
-function TestThread:testFirstResumeGetsParams()
-    local env = {}
-    local ok, t = threadLib.create("params", function(params)
-        got = params[1] .. params[2]
-    end, env, "hello ", "world")
+function TestThread:testFirstResumeGetsThreadAndParams()
+    local got
+    local ok, t = threadLib.create("params", function(thread, a, b)
+        got = {thread, a .. b}
+    end, "hello ", "world")
     lu.assertTrue(ok)
     t:resume()
-    lu.assertEquals(env.got, "hello world")
+    lu.assertIs(got[1], t)
+    lu.assertEquals(got[2], "hello world")
+end
+
+function TestThread:testFinishedThreadIsKilledNotRestarted()
+    local runs = 0
+    local _, t = threadLib.create("once", function()
+        runs = runs + 1
+    end)
+    lu.assertFalse(t:resume())
+    lu.assertFalse(t.isAlive)
+    t:resume()
+    lu.assertEquals(runs, 1)
 end
 
 function TestThread:testPushedEventsReachPullEvent()
-    local env = { pairs = pairs }
-    local _, t = threadLib.create("events", function()
+    local seen
+    local _, t = threadLib.create("events", function(thread)
         while true do
-            local e = pullEvent()
-            if e[1] then
+            local e = thread:pullEvent()
+            if e then
                 seen = e[1]
             end
             coroutine.yield()
         end
-    end, env)
+    end)
     t:resume()
-    lu.assertNil(env.seen)
+    lu.assertNil(seen)
     t:pushEvent("ping")
     t:resume()
-    lu.assertEquals(env.seen, "ping")
+    lu.assertEquals(seen, "ping")
 end
 
 function TestThread:testCrashIsLoggedAndThreadRestarts()
-    local env = { error = error }
     local _, t = threadLib.create("boom", function()
         error("kaboom")
-    end, env)
+    end)
     t:resume()
-    -- restart() clears t.logs, so the log file is the only record of the crash.
     log.flush()
     local f = filesystem.open(log.dir .. "/latest.log", "r")
     local text = f:read(1000000)
@@ -79,4 +77,35 @@ function TestThread:testCrashIsLoggedAndThreadRestarts()
     -- It was set up to start again from the top.
     lu.assertTrue(t.isFirstStart)
     lu.assertTrue(t.isAlive)
+end
+
+function TestThread:testCrashingThreadIsKilledAfterItsRestarts()
+    local _, t = threadLib.create("loop", function()
+        error("again")
+    end)
+    for _ = 1, t.autoRestarts + 1 do
+        t:resume()
+    end
+    lu.assertFalse(t.isAlive)
+end
+
+function TestThread:testProcessGetsItselfAndRunsChildThreads()
+    local ticks = 0
+    local ok, p = processLib.create("proc", function(process, step)
+        process:newThread("child", function(thread)
+            while true do
+                ticks = ticks + step
+                coroutine.yield()
+            end
+        end)
+        while true do
+            process:resumeThreads()
+            coroutine.yield()
+        end
+    end, 2)
+    lu.assertTrue(ok)
+    p:resume()
+    p:resume()
+    lu.assertEquals(ticks, 4)
+    lu.assertNotNil(p:getThread("child"))
 end

@@ -1,5 +1,5 @@
 -- lib/log.lua
--- Writes log lines to /root/Lua-OS/logs/latest.log (and to the console).
+-- Writes log lines to OS_ROOT/logs/latest.log (and to the console).
 -- The previous boot's log is kept as previous.log.
 --
 -- Usage:
@@ -12,7 +12,7 @@
 -- in the file.
 
 local log = {
-    dir = "/root/Lua-OS/logs",
+    dir = (OS_ROOT or "/root/Lua-OS") .. "/logs",
     file = "latest.log",
     previous = "previous.log",
     levels = { DEBUG = 1, PRINT = 2, INFO = 2, WARN = 3, ERROR = 4 },

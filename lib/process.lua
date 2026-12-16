@@ -1,161 +1,114 @@
--- Requires threadLib to work
+-- lib/process.lua
+-- A process is a main thread plus any child threads it starts.
+--
+--   local ok, p = processLib.create("name", function(process, ...)
+--       local child = process:newThread("worker", function(thread) ... end)
+--       while true do
+--           local event = process:pullEvent()
+--           process:resumeThreads() -- run the child threads once
+--           coroutine.yield()
+--       end
+--   end, ...)
+--
+-- Like threads, processes share the computer's global environment (see
+-- lib/thread.lua for why).
+
 local threadLib = require("thread")
-local log = require("log")
 
 local processLib = {
     processes = {}
 }
 
--- Local Functions --
-local insert, remove, pack, resume, status, traceback = table.insert, table.remove, table.pack, coroutine.resume,
-    coroutine.status, debug.traceback
----------------------
+local Process = {}
+Process.__index = Process
 
---- Creates a new process.
+--- Creates a new process. The function is called as func(process, ...).
 ---@param name string
----@param cofunc function
----@param processEnv table
----@param maxThreads number
+---@param func function
 ---@vararg any
 ---@return boolean, string|table
-function processLib.create(name, cofunc, processEnv, maxThreads, ...)
-    -- Validate Checks
-    if type(cofunc) ~= "function" then
-        return false, "Process thread must have a function."
+function processLib.create(name, func, ...)
+    if type(func) ~= "function" then
+        return false, "Process must have a function."
     end
     if type(name) ~= "string" or name == "" then
         name = "ProcessNoName"
     end
-    -- Process Table
-    local _, mainThread = threadLib.create(name, cofunc, processEnv, ...)
-    local process = {
-        mainThread = mainThread,
-        maxThreads = maxThreads or 0,
+    local process = setmetatable({
+        name = name,
         childThreads = {}
-    }
-    local meta = {
-        __name = "Process " .. name
-    }
-    -- Processes resume function overrides same function created by threadLib.
-    process.mainThread.resume = nil
-
-    --- Resumes the process.
-    function process.resume(self)
-        if not self.mainThread.isAlive then
-            return self:status()
-        end
-        local events = {}
-        if self.mainThread.isFirstStart then
-            events = self.mainThread.params
-            self.mainThread.isFirstStart = false
-            -- _ENV Setup(that requires self)
-            processEnv.pullEvent = function()
-                local _event = self.mainThread.events[1] or {}
-                remove(self.mainThread.events, 1)
-                return _event
-            end
-            -- Table of controls the process can use to create and control its own childthreads.
-            processEnv.thread = {
-                new = function(func, env, name, ...)
-                    if not self.childThreads[name] then
-                        name = #self.childThreads + 1
-                    end
-                    local child_thread = threadLib.create(name, func, env, ...)
-                    self.childThreads[name] = child_thread
-                    return name
-                end,
-                suspend = function(threadname)
-                    local thread = self.childThreads[threadname]
-                    if thread then
-                        thread:suspend()
-                    end
-                end,
-                restart = function(threadname)
-                    local thread = self.childThreads[threadname]
-                    if thread then
-                        thread:restart()
-                    end
-                end,
-                kill = function(threadname)
-                    local thread = self.childThreads[threadname]
-                    if thread then
-                        thread:kill()
-                    end
-                end,
-                status = function(threadname)
-                    local thread = self.childThreads[threadname]
-                    if thread then
-                        thread:status()
-                    end
-                end,
-                pushEvent = function(threadname, ...)
-                    local thread = self.childThreads[threadname]
-                    if thread then
-                        thread:pushEvent(...)
-                    end
-                end,
-                handle = function()
-                    for _, thread in pairs(self.childThreads) do
-                        thread:resume()
-                    end
-                end
-            }
-        else
-            events = self.mainThread.events
-        end
-
-        local return_table = pack(resume(self.mainThread.cothread, events))
-        if status(self.mainThread.cothread) == "dead" then
-            insert(self.mainThread.logs, {"ERROR!!: ", return_table[2], "\n", traceback(self.mainThread.cothread)})
-            log.error("process:" .. self.mainThread.name, return_table[2], "\n", traceback(self.mainThread.cothread))
-            if self.mainThread.isRestartable and self.mainThread.autoRestarts ~= 0 then
-                self:restart()
-            else
-                self:kill()
-                return false
-            end
-        end
-        return true
-    end
-
-    --- Suspends the process.
-    function process.suspend(self)
-        self.mainThread:suspend()
-    end
-
-    --- Restarts the process.
-    function process.restart(self)
-        self.mainThread:restart()
-    end
-
-    --- Kills the process.
-    function process.kill(self)
-        self.mainThread:kill()
-    end
-
-    --- Returns the status of the process.
-    function process.status(self)
-        return self.mainThread:status()
-    end
-
-    -- Pushes an event to the process.
-    ---@param ... any
-    function process.pushEvent(self, ...)
-        self.mainThread:pushEvent(...)
-    end
-    insert(process.mainThread.logs, {"Success:\tThread created."})
-    setmetatable(process, meta)
+    }, Process)
+    local _, mainThread = threadLib.create(name, function(_, ...)
+        return func(process, ...)
+    end, ...)
+    process.mainThread = mainThread
     return true, process
 end
 
---- Handles all processes.
----@param processes table
+--- Runs the main thread until it yields.
+---@return boolean false once the process is dead
+function Process:resume()
+    return self.mainThread:resume()
+end
+
+--- Starts a child thread. It runs only when the process calls resumeThreads().
+---@param name string
+---@param func function called as func(thread, ...)
+---@vararg any
+---@return table|nil thread, string|nil error
+function Process:newThread(name, func, ...)
+    local ok, thread = threadLib.create(name, func, ...)
+    if not ok then
+        return nil, thread
+    end
+    self.childThreads[thread.name] = thread
+    return thread
+end
+
+--- Returns a child thread by name.
+function Process:getThread(name)
+    return self.childThreads[name]
+end
+
+--- Resumes every live child thread once.
+function Process:resumeThreads()
+    for name, thread in pairs(self.childThreads) do
+        if not thread:resume() then
+            self.childThreads[name] = nil
+        end
+    end
+end
+
+--- Returns the oldest event pushed to the process, or nil if there is none.
+function Process:pullEvent()
+    return self.mainThread:pullEvent()
+end
+
+--- Queues an event for the process.
+function Process:pushEvent(...)
+    self.mainThread:pushEvent(...)
+end
+
+function Process:suspend()
+    self.mainThread:suspend()
+end
+
+function Process:restart()
+    self.mainThread:restart()
+end
+
+function Process:kill()
+    self.mainThread:kill()
+end
+
+function Process:status()
+    return self.mainThread:status()
+end
+
+--- Resumes every process once.
+---@param processes table|nil defaults to processLib.processes
 function processLib.handle(self, processes)
-    -- This allows the users choice of where they want to store their processes.
-    -- Allowing them to be stored in processLib is convenient but if this lib needs
-    -- to be reloaded, say with an runtime updated processLib, it will wipe all processes.
-    local processes = processes or self.processes
-    for _, process in pairs(processes) do
+    for _, process in pairs(processes or self.processes) do
         process:resume()
     end
 end

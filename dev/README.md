@@ -65,8 +65,5 @@ processes, threads and the main loop are logged with a traceback.
 
 ## Not checked in-game yet
 
-- `filesystem.open(path, "a")`: append mode in FicsIt-Networks.
-- `debug.upvaluejoin`, which `lib/thread.lua` uses to give each thread its own
-  `_ENV`. FicsIt-Networks has no `debug.getupvalue`, so in-game the code
-  assumes `_ENV` is upvalue 1 (as the original code did). If `upvaluejoin` is
-  missing too, it falls back to `debug.setupvalue`.
+- `filesystem.unmount`, which the EEPROM uses to try each drive until it finds
+  the one with Lua-OS on it.

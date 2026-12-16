@@ -15,7 +15,7 @@
 
 local fin = {}
 
--- Keep the host's libraries: boot/1_basefuncs.lua replaces _G.os with a tiny table.
+-- Keep the host's libraries: boot/globals.lua replaces _G.os with a tiny table.
 local host = { os = os, io = io, print = print }
 fin.host = host
 
@@ -251,6 +251,13 @@ function fin.install(opts)
         local hdir = uuid and devices[uuid]
         if not hdir then error("mount: no such device '" .. tostring(device) .. "'", 2) end
         mounts[normalize(mountpoint)] = hdir
+        return true
+    end
+
+    function fs.unmount(mountpoint)
+        local mp = normalize(mountpoint)
+        if not mounts[mp] then return false end
+        mounts[mp] = nil
         return true
     end
 
