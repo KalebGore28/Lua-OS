@@ -1,42 +1,128 @@
 -- bin/shell.lua
 -- The shell: a prompt on the screen that runs commands from bin/.
 --
--- A command is a file bin/<name>.lua that returns function(args, shell):
---   args   the words typed after the command name ("quoted words" stay whole)
---   shell  shell.print(...)        writes a line on the screen
---          shell.cwd               the current folder
---          shell.resolve(path)     turns a path into an absolute one
---          shell.setCwd(path)      changes the current folder
--- Commands are loaded fresh each time they run, so an edited command works
--- without restarting the computer.
+-- Command lines are split into words much like bash does:
+--   'single quotes'   everything inside is literal
+--   "double quotes"   spaces are kept; $VAR is still expanded
+--   \x                the next character is literal (outside single quotes)
+--   $NAME ${NAME} $?  shell variables ($? is the last exit status)
+--   ~  ~/path         at the start of a word: $HOME
+--
+-- Commands are files in bin/. Most build one with lib/command.lua (flags,
+-- --help and errors for free) and return it; the shell calls
+-- cmd:execute(args, shell). A file may also return a plain
+-- function(args, shell). Commands load fresh each run, so an edited command
+-- works without restarting the computer.
+--
+-- What a command gets as `shell`:
+--   shell.print(...)        write a line on the screen
+--   shell.env               variables: HOME, PWD, OLDPWD, USER, HOSTNAME, ...
+--   shell.cwd               the current folder (same as env.PWD)
+--   shell.resolve(path)     turn a path into an absolute one
+--   shell.setCwd(path)      change folder; updates PWD and OLDPWD
+--   shell.width             the screen width in characters
 
 local log = require("log")
 
 local insert, remove, concat = table.insert, table.remove, table.concat
 
 -- Key codes from OnKeyDown (Windows virtual-key codes).
-local KEY_BACKSPACE, KEY_ENTER = 8, 13
+local KEY_BACKSPACE, KEY_ENTER, KEY_UP, KEY_DOWN = 8, 13, 38, 40
 local FG, BG = {1, 1, 1, 1}, {0, 0, 0, 1}
 local MAX_LINES = 200 -- scrollback kept in memory
+local MAX_HISTORY = 100 -- command lines kept for Up/Down
 
---- Splits a command line into words. "Quoted words" may contain spaces.
-local function splitWords(line)
-    local words, i = {}, 1
-    while true do
-        local s = line:find("%S", i)
-        if not s then
-            return words
-        end
-        if line:sub(s, s) == '"' then
-            local e = line:find('"', s + 1, true) or #line + 1
-            insert(words, line:sub(s + 1, e - 1))
-            i = e + 1
+--- Splits a command line into words, expanding variables and ~.
+---@param line string
+---@param vars table shell variables
+---@return string[]
+local function splitWords(line, vars)
+    local words = {}
+    local word, inWord, quoted = {}, false, false
+    local i, n = 1, #line
+
+    -- Expands the variable whose "$" is at position i. Returns its value
+    -- and how many characters it used.
+    local function expand()
+        local name, len
+        local c = line:sub(i + 1, i + 1)
+        if c == "{" then
+            local close = line:find("}", i + 2, true)
+            if close then
+                name, len = line:sub(i + 2, close - 1), close - i + 1
+            end
+        elseif c == "?" then
+            name, len = "?", 2
         else
-            local e = line:find("%s", s) or #line + 1
-            insert(words, line:sub(s, e - 1))
-            i = e
+            name = line:match("^[%a_][%w_]*", i + 1)
+            len = name and #name + 1
+        end
+        if not name then
+            return "$", 1
+        end
+        return tostring(vars[name] or ""), len
+    end
+
+    local function finish()
+        -- Like bash, an unquoted word that expands to nothing disappears.
+        if inWord then
+            local text = concat(word)
+            if text ~= "" or quoted then
+                insert(words, text)
+            end
+        end
+        word, inWord, quoted = {}, false, false
+    end
+
+    while i <= n do
+        local c = line:sub(i, i)
+        if c == "'" then
+            local close = line:find("'", i + 1, true) or n + 1
+            insert(word, line:sub(i + 1, close - 1))
+            inWord, quoted = true, true
+            i = close + 1
+        elseif c == '"' then
+            inWord, quoted = true, true
+            i = i + 1
+            while i <= n and line:sub(i, i) ~= '"' do
+                local d = line:sub(i, i)
+                if d == "\\" and line:sub(i + 1, i + 1):match('[%$"\\]') then
+                    insert(word, line:sub(i + 1, i + 1))
+                    i = i + 2
+                elseif d == "$" then
+                    local value, len = expand()
+                    insert(word, value)
+                    i = i + len
+                else
+                    insert(word, d)
+                    i = i + 1
+                end
+            end
+            i = i + 1
+        elseif c == "\\" then
+            insert(word, line:sub(i + 1, i + 1))
+            inWord, quoted = true, true
+            i = i + 2
+        elseif c == "$" then
+            local value, len = expand()
+            insert(word, value)
+            inWord = true
+            i = i + len
+        elseif c:match("%s") then
+            finish()
+            i = i + 1
+        elseif c == "~" and not inWord and (i == n or line:sub(i + 1, i + 1):match("[/%s]")) then
+            insert(word, vars.HOME or "~")
+            inWord = true
+            i = i + 1
+        else
+            insert(word, c)
+            inWord = true
+            i = i + 1
         end
     end
+    finish()
+    return words
 end
 
 --- Resolves "." and ".." in an absolute path.
@@ -52,6 +138,17 @@ local function normalize(path)
     return "/" .. concat(parts, "/")
 end
 
+--- The computer case's nick, or "lua-os".
+local function hostname()
+    local ok, nick = pcall(function()
+        return computer.getInstance().nick
+    end)
+    if ok and type(nick) == "string" and nick:match("%S") then
+        return (nick:gsub("%s+", "-"))
+    end
+    return "lua-os"
+end
+
 return function(process)
     local gpuLib = require("gpu")
     local _, gpu = gpuLib:add_lessor(process)
@@ -59,12 +156,35 @@ return function(process)
 
     local lines = {} -- output so far, already cut to the screen width
     local input = "" -- the line being typed
+    local history, history_pos = {}, nil
     local dirty = true -- the screen needs redrawing
 
-    local shell = {cwd = OS_ROOT}
+    local shell = {
+        width = width,
+        env = {
+            HOME = "/root",
+            USER = "root",
+            HOSTNAME = hostname(),
+            SHELL = OS_ROOT .. "/bin/shell.lua",
+            ["?"] = 0
+        }
+    }
+    shell.env.PWD = shell.env.HOME
+    shell.cwd = shell.env.PWD
 
+    --- The prompt, like Arch's default: [user@host folder]# for root.
     local function prompt()
-        return shell.cwd .. "> "
+        local env = shell.env
+        local folder
+        if env.PWD == env.HOME then
+            folder = "~"
+        elseif env.PWD == "/" then
+            folder = "/"
+        else
+            folder = env.PWD:match("([^/]+)$")
+        end
+        local sign = env.USER == "root" and "#" or "$"
+        return "[" .. env.USER .. "@" .. env.HOSTNAME .. " " .. folder .. "]" .. sign .. " "
     end
 
     --- Cuts text into pieces no wider than the screen.
@@ -102,9 +222,14 @@ return function(process)
 
     function shell.setCwd(path)
         local full = shell.resolve(path)
-        if not filesystem.isDir(full) then
-            return false, "no such folder: " .. full
+        if not filesystem.exists(full) then
+            return false, "No such file or directory"
         end
+        if not filesystem.isDir(full) then
+            return false, "Not a directory"
+        end
+        shell.env.OLDPWD = shell.env.PWD
+        shell.env.PWD = full
         shell.cwd = full
         return true
     end
@@ -115,6 +240,7 @@ return function(process)
     function builtins.clear()
         lines = {}
         dirty = true
+        return 0
     end
 
     function builtins.help()
@@ -130,32 +256,55 @@ return function(process)
         end
         table.sort(names)
         shell.print("Commands: " .. concat(names, "  "))
+        shell.print("Run 'command --help' to see how to use one.")
+        return 0
+    end
+
+    --- Runs one command line and returns its exit status.
+    local function runLine(words)
+        local name = remove(words, 1)
+        if builtins[name] then
+            return builtins[name](words)
+        end
+
+        local path = OS_ROOT .. "/bin/" .. name .. ".lua"
+        if name == "shell" or not name:match("^[%w_%-%.]+$") or not filesystem.isFile(path) then
+            shell.print(name .. ": command not found")
+            return 127
+        end
+
+        local ok, status = pcall(function()
+            local cmd = filesystem.doFile(path)
+            if type(cmd) == "table" and cmd.execute then
+                return cmd:execute(words, shell)
+            elseif type(cmd) == "function" then
+                return cmd(words, shell)
+            end
+            error("bin/" .. name .. ".lua doesn't return a command")
+        end)
+        if not ok then
+            shell.print(name .. ": " .. tostring(status))
+            log.warn("shell", "'", name, "' failed: ", status)
+            return 1
+        end
+        return tonumber(status) or 0
     end
 
     local function run(line)
         shell.print(prompt() .. line)
-        local words = splitWords(line)
-        local name = remove(words, 1)
-        if not name then
-            return
+        if line:match("%S") and history[#history] ~= line then
+            insert(history, line)
+            if #history > MAX_HISTORY then
+                remove(history, 1)
+            end
         end
-        if builtins[name] then
-            builtins[name](words)
-            return
-        end
+        history_pos = nil
 
-        local path = OS_ROOT .. "/bin/" .. name .. ".lua"
-        if name == "shell" or not name:match("^[%w_%-]+$") or not filesystem.isFile(path) then
-            shell.print(name .. ": command not found (try 'help')")
+        local words = splitWords(line, shell.env)
+        if #words == 0 then
             return
         end
-        local ok, err = pcall(function()
-            filesystem.doFile(path)(words, shell)
-        end)
-        if not ok then
-            shell.print(name .. ": " .. tostring(err))
-            log.warn("shell", "'", line, "' failed: ", err)
-        end
+        shell.env["?"] = runLine(words)
     end
 
     local function draw()
@@ -176,28 +325,42 @@ return function(process)
         dirty = false
     end
 
+    local function onKeyDown(key)
+        if key == KEY_ENTER then
+            local line = input
+            input = ""
+            run(line)
+        elseif key == KEY_BACKSPACE then
+            input = input:sub(1, -2)
+        elseif key == KEY_UP and #history > 0 then
+            history_pos = math.max(1, (history_pos or #history + 1) - 1)
+            input = history[history_pos]
+        elseif key == KEY_DOWN and history_pos then
+            history_pos = history_pos + 1
+            input = history[history_pos] or ""
+            if history_pos > #history then
+                history_pos = nil
+            end
+        else
+            return
+        end
+        dirty = true
+    end
+
     shell.print("Lua-OS. Type 'help' for commands.")
     while true do
         local e = process:pullEvent()
         while e do
             if e[1] == "OnKeyChar" then
-                -- e[2] is the character typed. Control characters are handled below.
+                -- e[2] is the character typed. Control characters come
+                -- through OnKeyDown instead.
                 local ch = e[2]
                 if type(ch) == "string" and ch ~= "" and ch:byte(1) >= 32 then
                     input = input .. ch
                     dirty = true
                 end
             elseif e[1] == "OnKeyDown" then
-                -- e[3] is the key code.
-                if e[3] == KEY_ENTER then
-                    local line = input
-                    input = ""
-                    run(line)
-                    dirty = true
-                elseif e[3] == KEY_BACKSPACE and input ~= "" then
-                    input = input:sub(1, -2)
-                    dirty = true
-                end
+                onKeyDown(e[3]) -- e[3] is the key code
             end
             e = process:pullEvent()
         end
