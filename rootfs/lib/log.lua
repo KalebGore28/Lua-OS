@@ -46,9 +46,23 @@ local ring = {}
 local STATUS_LEVELS = { OK = "INFO", FAILED = "ERROR", WARN = "WARN" }
 
 -- Local Functions --
-local concat, insert, tostring, select = table.concat, table.insert, tostring, select
+local concat, insert, select, pcall, raw_tostring = table.concat, table.insert, select, pcall, tostring
 local console_print = print -- the real print, kept before capture replaces it
 ---------------------
+
+--- Like tostring, but never fails. FicsIt-Networks throws when an object
+--- whose device was removed is turned into text, and a log line must not
+--- take the computer down with it.
+---@param value any
+---@return string
+local function tostring(value)
+    local ok, text = pcall(raw_tostring, value)
+    if ok then
+        return text
+    end
+    return "<removed object>"
+end
+log.str = tostring
 
 local function path(name)
     return log.dir .. "/" .. name

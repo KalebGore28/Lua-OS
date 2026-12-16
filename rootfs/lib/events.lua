@@ -128,9 +128,9 @@ function eventsLib.handleEvent(self, timeout)
         seen[name] = true
         local shown = {}
         for i = 1, args.n do
-            shown[i] = tostring(args[i])
+            shown[i] = log.str(args[i])
         end
-        log.debug("events", handled and "" or "unhandled ", "'", name, "' from ", tostring(sender), " (",
+        log.debug("events", handled and "" or "unhandled ", "'", name, "' from ", log.str(sender), " (",
             table.concat(shown, ", "), ")")
     end
     return computer.millis() - started
