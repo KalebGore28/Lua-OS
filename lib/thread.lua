@@ -1,9 +1,36 @@
 local threadLib = {}
+local log = require("log")
 
 -- Local Functions --
 local insert, remove, pack, resume, status, create, yield, traceback, setupvalue = table.insert, table.remove,
     table.pack, coroutine.resume, coroutine.status, coroutine.create, coroutine.yield, debug.traceback, debug.setupvalue
+local getupvalue, upvaluejoin = debug.getupvalue, debug.upvaluejoin
 ---------------------
+
+--- Gives one function its own _ENV.
+-- All functions loaded from the same file share a single _ENV slot, so
+-- setting it with debug.setupvalue would change the environment of the whole
+-- file. upvaluejoin points just this function at a new slot instead.
+local function setFunctionEnv(func, env)
+    local i = 1
+    while true do
+        local name = getupvalue(func, i)
+        if name == nil then
+            return false -- the function uses no globals
+        end
+        if name == "_ENV" then
+            if upvaluejoin then
+                upvaluejoin(func, i, function()
+                    return env
+                end, 1)
+            else
+                setupvalue(func, i, env) -- older behaviour if upvaluejoin is unavailable
+            end
+            return true
+        end
+        i = i + 1
+    end
+end
 
 --- Creates a new thread.
 ---@param name string
@@ -31,7 +58,7 @@ function threadLib.create(name, cofunc, threadEnv, ...)
         local event = yield()
         return event
     end
-    setupvalue(cofunc, 1, threadEnv)
+    setFunctionEnv(cofunc, threadEnv)
     -- Thread Table
     local thread = {
         -- General props
@@ -79,6 +106,7 @@ function threadLib.create(name, cofunc, threadEnv, ...)
         local return_table = pack(resume(self.cothread, events))
         if status(self.cothread) == "dead" then
             insert(self.logs, {"ERROR!!: ", return_table[2], "\n", traceback(self.cothread)})
+            log.error("thread:" .. self.name, return_table[2], "\n", traceback(self.cothread))
             if self.isRestartable and self.autoRestarts ~= 0 then
                 self:restart()
             else

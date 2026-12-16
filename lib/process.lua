@@ -1,5 +1,6 @@
 -- Requires threadLib to work
 local threadLib = require("thread")
+local log = require("log")
 
 local processLib = {
     processes = {}
@@ -106,7 +107,7 @@ function processLib.create(name, cofunc, processEnv, maxThreads, ...)
         local return_table = pack(resume(self.mainThread.cothread, events))
         if status(self.mainThread.cothread) == "dead" then
             insert(self.mainThread.logs, {"ERROR!!: ", return_table[2], "\n", traceback(self.mainThread.cothread)})
-            print("ERROR!!: ", return_table[2], "\n", traceback(self.mainThread.cothread))
+            log.error("process:" .. self.mainThread.name, return_table[2], "\n", traceback(self.mainThread.cothread))
             if self.mainThread.isRestartable and self.mainThread.autoRestarts ~= 0 then
                 self:restart()
             else

@@ -22,10 +22,28 @@ for _, child in pairs(childs(bootFolder)) do
     end
 end
 sort(bootOrder)
+
+-- The logger needs the custom require from 1_basefuncs, so it starts after that script.
+local log
 for _, num in pairs(bootOrder) do
     for _, entry in pairs(bootEntries[num]) do
         local path = path(bootFolder, entry)
-        print(concat({"Running boot-script '", path, "'"}))
-        doFile(path)
+        local message = concat({"Running boot-script '", path, "'"})
+        if log then
+            log.info("boot", message)
+        else
+            print(message)
+        end
+        local ok, err = xpcall(doFile, debug.traceback, path)
+        if not log and type(_G.require) == "table" then
+            log = require("log")
+            log.start()
+        end
+        if not ok then
+            if log then
+                log.error("boot", "'", path, "' failed:\n", err)
+            end
+            computer.panic(concat({"Boot script '", path, "' failed: ", tostring(err)}))
+        end
     end
 end
