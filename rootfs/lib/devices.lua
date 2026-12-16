@@ -19,6 +19,7 @@
 --       letters = false,                   -- true: sda, sdb, ... instead
 --       probe = function(dev) end,         -- a device was found; return false, err to refuse it
 --       remove = function(dev) end,        -- the device is gone
+--       event = function(dev, name, ...) end,  -- optional: an event the device sent
 --   }
 --
 -- A device (`dev`) is a table:
@@ -235,6 +236,21 @@ function devices.scan(self, force)
             attach(self, found)
         end
     end
+end
+
+--- Hands an event to the driver of the device that sent it.
+---@return boolean true if a driver took it
+function devices.handleEvent(self, name, sender, ...)
+    local i = indexOf(self.list, sender)
+    local dev = i and self.list[i]
+    if not (dev and dev.driver and dev.driver.event) then
+        return false
+    end
+    local ok, err = pcall(dev.driver.event, dev, name, ...)
+    if not ok then
+        log.warn("devices", "Driver ", dev.driver.name, " failed handling ", name, " from ", dev.name, ": ", err)
+    end
+    return true
 end
 
 --- The device named `name` (like "gpu0"), or nil.

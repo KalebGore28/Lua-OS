@@ -3,6 +3,8 @@
 --
 --   - Events from a GPU (keys, mouse on its screen) go to the process that
 --     owns that screen (see gpuLib.add_lessor).
+--   - Events from a device whose driver has an event() function go to the
+--     driver (see lib/devices.lua).
 --   - Events from a device a process subscribed to go to that process:
 --       local events = require("events")
 --       events:subscribe(process, device)
@@ -30,6 +32,7 @@
 -- Modifiers are bits: 1 left mouse, 2 right mouse, 4 Ctrl, 8 Shift, 16 Alt.
 
 local gpuLib = require("gpu")
+local devices = require("devices")
 local log = require("log")
 
 local eventsLib = {
@@ -109,7 +112,13 @@ function eventsLib.handleEvent(self, timeout)
     local args = table.pack(select(3, table.unpack(packed, 1, packed.n)))
 
     local handled = gpuLib:gpuEvent(name, sender, table.unpack(args, 1, args.n))
-        or deliver(self, name, sender, table.unpack(args, 1, args.n))
+    if not handled then
+        -- The device's driver sees it first (like an interrupt handler),
+        -- then any process that subscribed to the device.
+        local by_driver = devices:handleEvent(name, sender, table.unpack(args, 1, args.n))
+        local by_process = deliver(self, name, sender, table.unpack(args, 1, args.n))
+        handled = by_driver or by_process
+    end
 
     -- Log each kind of event once, with its arguments, so the real names and
     -- argument orders can be read from the log.
