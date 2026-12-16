@@ -180,7 +180,9 @@ end
 ---@param opts table|nil { gpu = bool, max_ticks = number, eeprom = string }
 function fin.install(opts)
     opts = opts or {}
-    local start_clock = host.os.clock()
+    -- Virtual clock in ms. It only moves when event.pull waits, so runs are
+    -- repeatable and a timed loop doesn't spin through the tick limit.
+    fin.now = 0
 
     -- Hardware visible over PCI, keyed by class name.
     local pci = { FINComputerGPU = {}, FINComputerScreen = {}, NetworkCard = {}, FINInternetCard = {} }
@@ -203,7 +205,7 @@ function fin.install(opts)
     _G.classes = setmetatable({}, { __index = function(_, name) return name end })
 
     _G.computer = {
-        millis = function() return math.floor((host.os.clock() - start_clock) * 1000) end,
+        millis = function() return fin.now end,
         beep = function() end,
         panic = function(msg) error("[computer.panic] " .. tostring(msg), 0) end,
         getEEPROM = function() return fin.eeprom end,
@@ -221,7 +223,7 @@ function fin.install(opts)
         ignore = function() end,
         ignoreAll = function() end,
         clear = function() for i = #queue, 1, -1 do queue[i] = nil end end,
-        pull = function()
+        pull = function(timeout)
             fin.ticks = fin.ticks + 1
             if fin.max_ticks and fin.ticks > fin.max_ticks then
                 -- Park the whole boot coroutine; fin.boot() then just returns.
@@ -229,6 +231,8 @@ function fin.install(opts)
             end
             local e = table.remove(queue, 1)
             if e then return table.unpack(e) end
+            -- Nothing queued: wait out the whole timeout.
+            fin.now = fin.now + math.floor((timeout or 0) * 1000)
             return nil
         end,
     }

@@ -9,18 +9,19 @@ local shell = function(params)
     end
     local cmd = command_require("ls")
     cmd({"/root/Lua-OS/media/C864A"})
+    local COLOR_MS = 1000 -- how long each colour stays on screen
     while true do
         for name, color in pairs(colorLib.pallet) do
-            color[1] = color[1] / 255
-            color[2] = color[2] / 255
-            color[3] = color[3] / 255
-            color[4] = 1
+            -- A new table, so the palette keeps its 0-255 values for the next pass.
+            local c = {color[1] / 255, color[2] / 255, color[3] / 255, 1}
             gpu:clear()
-            gpu:fill(0, 0, 120, 30, " ", color, color)
+            gpu:fill(0, 0, 120, 30, " ", c, c)
             gpu:flush()
-            coroutine.yield()
+            local next_color = computer.millis() + COLOR_MS
+            repeat
+                coroutine.yield()
+            until computer.millis() >= next_color
         end
-        coroutine.yield()
     end
 end
 

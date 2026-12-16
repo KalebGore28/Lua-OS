@@ -20,9 +20,24 @@ local processes = {
 
 log.info("root", "Entering main loop")
 
+-- Processes are resumed once per tick. Between ticks the loop only handles
+-- events, so a burst of input (like moving the mouse over a screen) can't
+-- make programs run faster.
+local TICK_MS = 50
+
 local function main_loop()
+    local next_tick = computer.millis()
     while true do
-        eventLib:handleEvent(1)
+        repeat
+            local wait = (next_tick - computer.millis()) / 1000
+            eventLib:handleEvent(wait > 0 and wait or 0)
+        until computer.millis() >= next_tick
+        next_tick = next_tick + TICK_MS
+        if computer.millis() > next_tick then
+            -- Running behind: start counting again rather than rushing to catch up.
+            next_tick = computer.millis() + TICK_MS
+        end
+
         filesystemLib:autodetect()
         internetLib:autodetect()
         networkLib:autodetect()
