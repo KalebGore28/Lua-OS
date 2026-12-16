@@ -6,8 +6,9 @@
 -- which is /usr/share/sounds here. A bare name like "alarm" means
 -- /usr/share/sounds/alarm.ogg.
 --
--- The speaker plays on its own, so ogg123 returns straight away (Linux's
--- waits until the file ends). Stop it with ogg123 --stop.
+-- Like Linux's ogg123 it waits until the file ends; Ctrl+C stops it. With
+-- -b it returns straight away and the sound keeps playing (stop it with
+-- ogg123 --stop).
 local command = require("command")
 local sound = require("sound")
 
@@ -18,7 +19,12 @@ ogg123:argument("file", "The .ogg file to play."):args("?")
 ogg123:option("-k --skip", "Skip the first SECONDS of the file."):argname("<seconds>"):convert(tonumber)
 ogg123:option("-d --device", "The speaker to play on, like snd0 (the first one by default)."):argname("<device>")
 ogg123:flag("-q --quiet", "Don't print anything.")
+ogg123:flag("-b --background", "Return straight away and let the sound play (Lua-OS only).")
 ogg123:flag("--stop", "Stop what the speaker is playing (Lua-OS only).")
+
+-- How long to wait for the speaker to say it started. A file the game can't
+-- find never starts.
+local START_TIMEOUT = 3
 
 --- The speaker's name for a file: its path under sound.DIR, without .ogg.
 local function soundName(path)
@@ -69,6 +75,27 @@ function ogg123.run(opts, shell)
         shell.print("Audio Device:   " .. card.dev.label .. " (" .. card.dev.name .. ")")
         shell.print("")
         shell.print("Playing: " .. path)
+    end
+    if opts.background then
+        return
+    end
+
+    -- Wait until the speaker says the sound finished (lib/sound.lua).
+    local since = computer.millis()
+    while card.playing == name do
+        if not shell.tick() then
+            sound:stop(card)
+            return command.INTERRUPTED
+        end
+        if not card.started and computer.millis() - since > START_TIMEOUT * 1000 then
+            sound:stop(card)
+            shell.print("ogg123: the speaker didn't start playing " .. name ..
+                ". Is the file in the game's Computers/Sounds folder?")
+            return command.FAILURE
+        end
+    end
+    if not opts.quiet then
+        shell.print("Done.")
     end
 end
 

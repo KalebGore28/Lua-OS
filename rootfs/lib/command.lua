@@ -31,6 +31,8 @@ local command = {}
 
 -- Exit statuses, as in Linux shells.
 command.OK, command.FAILURE, command.USAGE = 0, 1, 2
+-- Stopped by Ctrl+C (128 + SIGINT), like bash.
+command.INTERRUPTED = 130
 
 --- True if args asks for help before any "--".
 local function wantsHelp(args)

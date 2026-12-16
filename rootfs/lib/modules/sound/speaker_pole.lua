@@ -27,9 +27,9 @@ return {
             local card = sound:getCard(dev.name)
             if card then
                 if kind == 0 then
-                    card.playing = file
+                    card.playing, card.started = file, true
                 elseif card.playing == file then
-                    card.playing = nil
+                    card.playing, card.started = nil, false
                 end
             end
         end

@@ -24,6 +24,13 @@
 --   shell.resolve(path)     turn a path into an absolute one
 --   shell.setCwd(path)      change folder; updates PWD and OLDPWD
 --   shell.width             the screen width in characters
+--   shell.tick()            wait one tick; false if Ctrl+C was pressed
+--   shell.sleep(seconds)    wait; false if Ctrl+C was pressed
+--
+-- Waiting commands: a command that takes time (ogg123, sleep) calls
+-- shell.tick() or shell.sleep() in a loop. The screen keeps updating while
+-- it waits. Ctrl+C works like SIGINT on Linux: tick() returns false, and the
+-- command should clean up and return 130 (command.INTERRUPTED).
 
 local log = require("log")
 
@@ -34,11 +41,16 @@ local KEY_BACKSPACE, KEY_ENTER, KEY_UP, KEY_DOWN = 8, 13, 38, 40
 local KEY_PAGEUP, KEY_PAGEDOWN, KEY_END, KEY_HOME = 33, 34, 35, 36
 -- The modifiers argument of a key event is a bit field: 1 left mouse,
 -- 2 right mouse, 4 Ctrl, 8 Shift, 16 Alt, 32 Cmd.
-local MOD_SHIFT = 8
+local MOD_CTRL, MOD_SHIFT = 4, 8
+local KEY_C = 67
 
---- True if the Shift bit is set in a key event's modifiers.
+--- True if `bit` is set in a key event's modifiers.
+local function held(modifiers, bit)
+    return math.floor((tonumber(modifiers) or 0) / bit) % 2 == 1
+end
+
 local function shiftHeld(modifiers)
-    return math.floor((tonumber(modifiers) or 0) / MOD_SHIFT) % 2 == 1
+    return held(modifiers, MOD_SHIFT)
 end
 -- Colours, roughly a terminal's ANSI palette. blue is Arch's.
 local COLORS = {
@@ -220,6 +232,8 @@ return function(process)
     local history, history_pos = {}, nil
     local dirty = true -- the screen needs redrawing
     local scroll = 0 -- how many lines the view is scrolled up from the bottom
+    local running = false -- a command is running
+    local interrupted = false -- Ctrl+C was pressed while it ran
 
     local shell = {
         width = width,
@@ -400,6 +414,8 @@ return function(process)
             return 127
         end
 
+        running, interrupted = true, false
+        dirty = true
         local ok, status = pcall(function()
             local cmd = filesystem.doFile(path)
             if type(cmd) == "table" and cmd.execute then
@@ -409,6 +425,11 @@ return function(process)
             end
             error(path .. " doesn't return a command")
         end)
+        running = false
+        if interrupted then
+            shell.print("^C")
+            interrupted = false
+        end
         if not ok then
             shell.print(name .. ": " .. tostring(status))
             log.warn("shell", "'", name, "' failed: ", status)
@@ -442,8 +463,10 @@ return function(process)
         end
     end
 
+    --- The prompt and what is being typed. While a command runs there is no
+    --- prompt, only what has been typed ahead.
     local function inputLines()
-        return wrap({{prompt() .. input .. "_", FG}}, {})
+        return wrap({{(running and "" or prompt()) .. input .. "_", FG}}, {})
     end
 
     --- Scrolls the view up (positive) or down (negative) by `by` lines.
@@ -495,8 +518,30 @@ return function(process)
         return true
     end
 
+    --- Ctrl+C: interrupts a running command, or throws away the line being
+    --- typed, like bash.
+    local function onInterrupt()
+        if running then
+            interrupted = true
+        else
+            shell.print(prompt() .. input .. "^C")
+            input, history_pos = "", nil
+            shell.env["?"] = 130
+        end
+        scroll = 0
+        dirty = true
+    end
+
     local function onKeyDown(key, modifiers)
         if onScrollKey(key, modifiers) then
+            return
+        end
+        if key == KEY_C and held(modifiers, MOD_CTRL) then
+            onInterrupt()
+            return
+        end
+        if running and key ~= KEY_BACKSPACE then
+            -- While a command runs, only typing ahead is allowed.
             return
         end
         if key == KEY_ENTER then
@@ -545,32 +590,62 @@ return function(process)
         shell.print("Type 'help' for commands.")
     end
 
-    greet()
-    while true do
-        local e = process:pullEvent()
-        while e do
-            if e[1] == "OnKeyChar" then
-                -- e[2] is the character typed. Control characters come
-                -- through OnKeyDown instead.
-                local ch = e[2]
-                if type(ch) == "string" and ch ~= "" and ch:byte(1) >= 32 then
-                    input = input .. ch
-                    scroll = 0
-                    dirty = true
-                end
-            elseif e[1] == "OnKeyDown" then
-                onKeyDown(e[3], e[4]) -- key code, modifiers
-            elseif e[1] == "OnMouseWheel" then
-                -- Only the GPU T2 sends this: position, wheel delta, modifiers.
-                local delta = tonumber(e[3]) or 0
-                scrollBy(delta > 0 and 3 or delta < 0 and -3 or 0)
+    local function handleEvent(e)
+        if e[1] == "OnKeyChar" then
+            -- e[2] is the character typed, e[3] the modifiers. Control
+            -- characters (and Ctrl+key) come through OnKeyDown instead.
+            local ch = e[2]
+            if type(ch) == "string" and ch ~= "" and ch:byte(1) >= 32 and not held(e[3], MOD_CTRL) then
+                input = input .. ch
+                scroll = 0
+                dirty = true
             end
-            e = process:pullEvent()
+        elseif e[1] == "OnKeyDown" then
+            onKeyDown(e[3], e[4]) -- key code, modifiers
+        elseif e[1] == "OnMouseWheel" then
+            -- Only the GPU T2 sends this: position, wheel delta, modifiers.
+            local delta = tonumber(e[3]) or 0
+            scrollBy(delta > 0 and 3 or delta < 0 and -3 or 0)
         end
+    end
+
+    --- Shows what changed since the last tick: new status lines, then the screen.
+    local function refresh()
         printStatuses() -- hardware added or removed since the last tick
         if dirty then
             draw()
         end
+    end
+
+    function shell.tick()
+        refresh()
+        coroutine.yield()
+        local e = process:pullEvent()
+        while e do
+            handleEvent(e)
+            e = process:pullEvent()
+        end
+        return not interrupted
+    end
+
+    function shell.sleep(seconds)
+        local deadline = computer.millis() + seconds * 1000
+        while computer.millis() < deadline do
+            if not shell.tick() then
+                return false
+            end
+        end
+        return true
+    end
+
+    greet()
+    while true do
+        local e = process:pullEvent()
+        while e do
+            handleEvent(e)
+            e = process:pullEvent()
+        end
+        refresh()
         coroutine.yield()
     end
 end

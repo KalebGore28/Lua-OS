@@ -7,7 +7,9 @@
 -- Sounds/music/song.ogg. On this setup that folder is linked to
 -- /usr/share/sounds, so sound.DIR is where Lua-OS sees those files.
 --
--- self.cards: {dev, object, playing = <sound name>|nil}
+-- self.cards: {dev, object, playing = <sound name>|nil, started = bool}
+--   playing is set by play() and cleared when the speaker says the sound
+--   finished; started turns true when the speaker says it began.
 
 local log = require("log")
 
@@ -53,12 +55,12 @@ function sound.play(self, card, name, start)
     -- Both arguments, always: FicsIt-Networks crashes the game when a
     -- reflected call is missing one.
     card.object:playSound(name, start or 0)
-    card.playing = name
+    card.playing, card.started = name, false
 end
 
 function sound.stop(self, card)
     card.object:stopSound()
-    card.playing = nil
+    card.playing, card.started = nil, false
 end
 
 return sound
