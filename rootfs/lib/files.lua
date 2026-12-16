@@ -33,6 +33,33 @@ function files.list(path)
     return children
 end
 
+--- Reads a whole file, or up to `max` bytes of it. Nil if it isn't a file
+--- or can't be read. (FicsIt-Networks opens a missing file without an
+--- error; the read is what fails, with "filestream not open".)
+---@param path string
+---@param max number|nil
+---@return string|nil
+function files.read(path, max)
+    if not filesystem.isFile(path) then
+        return nil
+    end
+    local ok, text = pcall(function()
+        local f = filesystem.open(path, "r")
+        local parts, size = {}, 0
+        while not max or size < max do
+            local chunk = f:read(max and math.min(4096, max - size) or 4096)
+            if not chunk or chunk == "" then
+                break
+            end
+            parts[#parts + 1] = chunk
+            size = size + #chunk
+        end
+        f:close()
+        return table.concat(parts)
+    end)
+    return ok and text or nil
+end
+
 --- Creates one folder. True on success.
 function files.mkdir(path)
     local ok, result = pcall(filesystem.createDir, path, false)

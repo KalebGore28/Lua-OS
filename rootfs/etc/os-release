@@ -1,4 +1,7 @@
 NAME="Lua-OS"
 PRETTY_NAME="Lua-OS"
 ID=luaos
+VERSION="0.1"
+VERSION_ID=0.1
+BUILD_ID=1
 HOME_URL="https://github.com/KalebGore28/Lua-OS"
