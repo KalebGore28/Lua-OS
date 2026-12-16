@@ -3,8 +3,7 @@ local gpuLib = {
 }
 
 -- Local Functions --
-local concat, insert, getPCIDevices, listen, running = table.concat, table.insert, computer.getPCIDevices, event.listen,
-    coroutine.running
+local concat, insert, getPCIDevices, listen = table.concat, table.insert, computer.getPCIDevices, event.listen
 ---------------------
 -- Checks if gpu is already assigned.
 local findGPU = function(self, found_gpu)
@@ -46,17 +45,6 @@ local findScreenConnected = function(Screens, assigned_screen)
     return false
 end
 
--- Finds lessor.
-local findLessor = function(self, lessor_count)
-    for _, gpu_table in pairs(self.gpus) do
-        for i, lessor in pairs(gpu_table.lessors) do
-            if i ~= "count" and lessor.count == lessor_count then
-                return true, lessor
-            end
-        end
-    end
-end
-
 -- Gets gpu
 local getGPU = function(self)
     for assigned_gpu, gpu_table in pairs(self.gpus) do
@@ -94,10 +82,8 @@ function gpuLib.autodetect(self)
                     self.gpus[found_gpu] = {
                         count = i,
                         screen = found_screen,
-                        lessors = {
-                            count = 0
-                        },
-                        currlessor = 0
+                        lessors = {}, -- screen owners, in the order they asked
+                        currlessor = nil -- index of the one shown on screen
                     }
                     pcall(function()
                         found_gpu:bindScreen(found_screen)
@@ -154,22 +140,25 @@ end
 ---@param x number
 ---@param y number
 ---@param z number
-function gpuLib.gpuEvent(self, estring, gpu, x, y, z)
-    local _, gpu = findGPU(self, gpu)
-    if gpu then
-        local gpu_table = self.gpus[gpu]
-        local lessor = gpu_table.lessors[gpu_table.currlessor]
-        if lessor then
-            lessor.thread:pushEvent(estring, x, y, z)
-        end
+---@return boolean true if the sender is one of our GPUs (the event is handled)
+function gpuLib.gpuEvent(self, estring, sender, ...)
+    local found, gpu = findGPU(self, sender)
+    if not found then
+        return false
     end
+    local gpu_table = self.gpus[gpu]
+    local lessor = gpu_table.lessors[gpu_table.currlessor]
+    if lessor and lessor.owner then
+        lessor.owner:pushEvent(estring, ...)
+    end
+    return true
 end
 
 --- Flushes the gpu buffer.
 ---@param self table
 function gpuLib.buffer_flush(self)
     for gpu, gpu_table in pairs(self.gpus) do
-        local _, lessor = findLessor(self, gpu_table.currlessor)
+        local lessor = gpu_table.lessors[gpu_table.currlessor]
         if lessor and lessor.flushed then
             gpu:setBuffer(lessor.buffer)
             gpu:flush()
@@ -178,12 +167,13 @@ function gpuLib.buffer_flush(self)
     end
 end
 
---- Adds a lessor to the gpu.
+--- Gives a process its own buffer on the screen. It is shown on screen, and
+--- the screen's input events (keys, mouse) are pushed to the process.
 ---@param self table
+---@param owner table the process (or thread) that gets the screen's events
 ---@return boolean
 ---@return string|table
-function gpuLib.add_lessor(self)
-    local thread = running()
+function gpuLib.add_lessor(self, owner)
     local gpu = getGPU(self)
     local gpu_table = self.gpus[gpu]
     if gpu then
@@ -196,7 +186,8 @@ function gpuLib.add_lessor(self)
         local w, h = buffer:getSize()
         buffer:fill(0, 0, w, h, "", {0, 0, 0, 0}, {0, 0, 0, 0})
         local new_table = {
-            count = gpu_table.lessors.count + 1,
+            count = #gpu_table.lessors + 1,
+            owner = owner,
             buffer = buffer,
             flushed = false
         }
@@ -237,7 +228,7 @@ function gpuLib.add_lessor(self)
         function new_table.flush(self)
             self.flushed = true
         end
-        gpu_table.lessors[thread] = new_table
+        gpu_table.lessors[new_table.count] = new_table
         gpu_table.currlessor = new_table.count
         return true, new_table
     end

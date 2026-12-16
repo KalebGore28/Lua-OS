@@ -1,71 +1,118 @@
--- local filesystemLib = require("filesystem")
-local networkLib = require("network")
-local processLib = require("process")
+-- lib/events.lua
+-- Takes events from the game and hands each one to the process it is for.
+--
+--   - Events from a GPU (keys, mouse on its screen) go to the process that
+--     owns that screen (see gpuLib.add_lessor).
+--   - Events from a device a process subscribed to go to that process:
+--       local events = require("events")
+--       events:subscribe(process, device)
+--   - Each event name is logged the first time it arrives, with its sender
+--     and arguments, so the names FicsIt-Networks uses show up in
+--     logs/latest.log.
+--
+-- A process reads its events with process:pullEvent(), which returns a table:
+-- {name, ...} (the sender is left out), or nil when there are none.
+--
+-- Screen events from a GPU T1, as seen in-game:
+--   OnMouseMove  x, y, buttons
+--   OnMouseDown  x, y, buttons    (1 = left button)
+--   OnMouseUp    x, y, buttons
+--   OnKeyDown    char code, key code, modifiers    ("d" gives 68, 68, 0)
+--   OnKeyChar    character, modifiers              ("d", 0)
+--   OnKeyUp      char code, key code, modifiers
+
 local gpuLib = require("gpu")
+local log = require("log")
+
 local eventsLib = {
+    -- {device = <object>, process = <process>}, in the order they were made
     subscriptions = {}
 }
 
--- local functions--
-local listen, ignore, ignoreAll, pull, clear, running = event.listen, event.ignore, event.ignoreAll, event.pull,
-    event.clear, coroutine.running
--------------------
+-- Local Functions --
+local listen, ignore, pull, insert, remove = event.listen, event.ignore, event.pull, table.insert, table.remove
+---------------------
 
--- function eventsLib.clear(self)
---    local current_thread, main = running()
---    clear()
--- end
---
--- function eventsLib.subscribe(self,component)
---    local cp = processLib:running()
---    if component:getFactoryConnectors()[1] ~= nil then
---        for i, m in pairs(component:getFactoryConnectors()) do
---            self.subscriptions[m.hash] = {pid = cp.pid,tid = cp.currentThreadid}
---            listen(m)
---        end
---    end
--- end
---
--- function eventsLib.unsubscribe(self,component)
---    local cp = processLib:running()
---    if component:getFactoryConnectors()[1] ~= nil then
---        for i, m in pairs(component:getFactoryConnectors()) do
---            self.subscriptions[m.hash] = nil
---            ignore(m)
---        end
---    end
--- end
---
--- function eventsLib.unsubscribeAll(self)
---    self.subscriptions = {}
---    ignoreAll()
--- end
+local seen = {} -- event names already logged
 
-function eventsLib.handleEvent(self, pull_count)
-    local estring, device, sender, port, msg = pull(pull_count)
-    if estring == nil then
-        return
+local function isAlive(process)
+    return process.mainThread == nil or process.mainThread.isAlive
+end
+
+--- Sends a device's events to a process. Starts listening to the device.
+---@param process table
+---@param device table a component or PCI device
+function eventsLib.subscribe(self, process, device)
+    for _, sub in ipairs(self.subscriptions) do
+        if sub.device == device and sub.process == process then
+            return
+        end
     end
-    local _, device_name = pcall(function()
-        return device:getType().name
-    end)
-    if device == nil then
-        return false, "No device."
-    elseif device_name == "NetworkCard_C" then
-        print("Network event")
-    elseif device_name == "GPU_T1_C" then
-        gpuLib:gpuEvent(estring, device, sender, port, msg)
-    else
-        local ptable = self.subscriptions[device.hash]
-        if ptable then
-            if processLib.processes[ptable.pid] == nil then
-                self.subscriptions[device.hash] = nil
-                ignore(device)
+    listen(device)
+    insert(self.subscriptions, {device = device, process = process})
+end
+
+--- Stops sending a device's events to a process.
+---@param process table
+---@param device table
+function eventsLib.unsubscribe(self, process, device)
+    local still_used = false
+    for i = #self.subscriptions, 1, -1 do
+        local sub = self.subscriptions[i]
+        if sub.device == device then
+            if sub.process == process then
+                remove(self.subscriptions, i)
             else
-                processLib:processEvent(ptable.pid, ptable.tid, estring, device, sender, port, msg)
-                return true, "Event handled."
+                still_used = true
             end
         end
+    end
+    if not still_used then
+        ignore(device)
+    end
+end
+
+--- Passes an event to every live process subscribed to its sender.
+---@return boolean true if at least one process got it
+local function deliver(self, name, sender, ...)
+    local delivered = false
+    for i = #self.subscriptions, 1, -1 do
+        local sub = self.subscriptions[i]
+        if sub.device == sender then
+            if isAlive(sub.process) then
+                sub.process:pushEvent(name, ...)
+                delivered = true
+            else
+                remove(self.subscriptions, i)
+            end
+        end
+    end
+    return delivered
+end
+
+--- Waits up to `timeout` seconds for one event and hands it on.
+---@param timeout number
+function eventsLib.handleEvent(self, timeout)
+    local packed = table.pack(pull(timeout))
+    local name, sender = packed[1], packed[2]
+    if name == nil then
+        return
+    end
+    local args = table.pack(select(3, table.unpack(packed, 1, packed.n)))
+
+    local handled = gpuLib:gpuEvent(name, sender, table.unpack(args, 1, args.n))
+        or deliver(self, name, sender, table.unpack(args, 1, args.n))
+
+    -- Log each kind of event once, with its arguments, so the real names and
+    -- argument orders can be read from the log.
+    if not seen[name] then
+        seen[name] = true
+        local shown = {}
+        for i = 1, args.n do
+            shown[i] = tostring(args[i])
+        end
+        log.debug("events", handled and "" or "unhandled ", "'", name, "' from ", tostring(sender), " (",
+            table.concat(shown, ", "), ")")
     end
 end
 
