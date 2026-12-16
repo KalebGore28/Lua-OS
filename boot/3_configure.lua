@@ -16,7 +16,7 @@ if lines[10] ~= "--- Root UUID ------------------------------" then
     new_lines[10] = "--- Root UUID ------------------------------"
     new_lines[11] = "root_uuid = '" .. root_uuid .. "'"
     new_lines[12] = "--- Mounts the root filesystem -------------"
-    new_lines[13] = "filesystem.mount(\"/dev\"..root_uuid, \"/root\")"
+    new_lines[13] = "filesystem.mount(\"/dev/\" .. root_uuid, \"/root\")"
     new_lines[14] = "filesystem.doFile(\"/root/Lua-OS/boot/run.lua\")"
     new_lines[15] = "--------------------------------------------"
     computer.setEEPROM(table.concat(new_lines, "\n"))

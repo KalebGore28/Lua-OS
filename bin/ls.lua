@@ -7,7 +7,7 @@ local function main(args)
 
     if filesystem.exists(list_path) then
         local tree = {}
-        for _, p in ipairs(filesystem.childs(list_path)) do
+        for _, p in ipairs(filesystem.children(list_path)) do
             if filesystem.isDir(list_path .. '/' .. p) then
                 table.insert(tree, 1, p .. '/')
             elseif filesystem.isFile(list_path .. '/' .. p) then

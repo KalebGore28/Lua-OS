@@ -67,5 +67,6 @@ processes, threads and the main loop are logged with a traceback.
 
 - `filesystem.open(path, "a")`: append mode in FicsIt-Networks.
 - `debug.upvaluejoin`, which `lib/thread.lua` uses to give each thread its own
-  `_ENV`. If it is missing in-game, the code falls back to the old
-  `debug.setupvalue` behaviour.
+  `_ENV`. FicsIt-Networks has no `debug.getupvalue`, so in-game the code
+  assumes `_ENV` is upvalue 1 (as the original code did). If `upvaluejoin` is
+  missing too, it falls back to `debug.setupvalue`.

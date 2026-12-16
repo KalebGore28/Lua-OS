@@ -37,7 +37,8 @@ end
 --- Autodetects internet card.
 ---@param self table
 function internetLib.autodetect(self)
-    local Intcards = getPCIDevices(findClass("FINInternetCard"))
+    local intcardClass = findClass("FINInternetCard")
+    local Intcards = intcardClass and getPCIDevices(intcardClass) or {}
 
     -- Checks and removes invalid or removed internet cards.
     for assigned_intcard, intcard_table in pairs(self.intcards) do

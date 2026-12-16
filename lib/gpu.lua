@@ -68,8 +68,9 @@ end
 --- Autodetects GPUs.
 ---@param self table
 function gpuLib.autodetect(self)
-    local GPUs = getPCIDevices(findClass("FINComputerGPU"))
-    local Screens = getPCIDevices(findClass("FINComputerScreen"))
+    local gpuClass, screenClass = findClass("FINComputerGPU"), findClass("FINComputerScreen")
+    local GPUs = gpuClass and getPCIDevices(gpuClass) or {}
+    local Screens = screenClass and getPCIDevices(screenClass) or {}
 
     -- Assigns new gpus.
     -- Refactor to react to:
@@ -229,7 +230,9 @@ function gpuLib.add_lessor(self)
         end
         function new_table.clear(self)
             local w, h = self.buffer:getSize()
-            self.buffer:fill(0, 0, w, h, "")
+            -- Always pass both colours: FicsIt-Networks crashes the whole game
+            -- (not just the computer) when fill gets fewer than 7 arguments.
+            self.buffer:fill(0, 0, w, h, "", {0, 0, 0, 0}, {0, 0, 0, 0})
         end
         function new_table.flush(self)
             self.flushed = true

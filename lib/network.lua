@@ -44,7 +44,8 @@ end
 --- Autodetects network cards.
 ---@param self table
 function networkLib.autodetect(self)
-    local Netcards = getPCIDevices(findClass("NetworkCard"))
+    local netcardClass = findClass("NetworkCard")
+    local Netcards = netcardClass and getPCIDevices(netcardClass) or {}
     local Case = computer:getInstance()
 
     -- Checks and removes invalid or removed netcards.

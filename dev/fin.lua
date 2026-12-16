@@ -129,13 +129,17 @@ local function new_buffer(w, h)
     local buf = { w = w or 120, h = h or 30, chars = {} }
     function buf:getSize() return self.w, self.h end
     function buf:setSize(nw, nh) self.w, self.h = nw, nh end
-    function buf:setText(x, y, text)
+    -- In-game, calling these with missing arguments crashes the whole game
+    -- (an engine assert), so the sim fails loudly instead.
+    function buf:setText(x, y, text, ...)
+        if select("#", ...) < 2 then error("setText needs 5 arguments (x, y, text, fore, back)", 2) end
         local row = self.chars[y] or {}
         for i = 1, #text do row[x + i - 1] = text:sub(i, i) end
         self.chars[y] = row
     end
-    function buf:fill(x, y, fw, fh, ch)
-        ch = (ch == nil or ch == "") and " " or ch:sub(1, 1)
+    function buf:fill(x, y, fw, fh, ch, ...)
+        if select("#", ...) < 2 then error("fill needs 7 arguments (x, y, w, h, char, fore, back)", 2) end
+        ch =(ch == nil or ch == "") and " " or ch:sub(1, 1)
         for yy = y, y + fh - 1 do
             local row = self.chars[yy] or {}
             for xx = x, x + fw - 1 do row[xx] = ch end
@@ -195,7 +199,8 @@ function fin.install(opts)
 
     local case = new_component("ComputerCase_C", { nick = "Lua_PC (sim)" })
 
-    _G.findClass = function(name) return name end
+    -- Like newer FIN: no findClass, classes are looked up in `classes`.
+    _G.classes = setmetatable({}, { __index = function(_, name) return name end })
 
     _G.computer = {
         millis = function() return math.floor((host.os.clock() - start_clock) * 1000) end,
@@ -237,8 +242,8 @@ function fin.install(opts)
     end
 
     function fs.mount(device, mountpoint)
-        -- Lua-OS writes "/dev" .. uuid (no slash); accept both spellings.
-        local uuid = normalize(device):match("^/dev/?(.+)$")
+        -- Only "/dev/<uuid>" is accepted, so a missing slash shows up here first.
+        local uuid = tostring(device):match("^/dev/([^/]+)/?$")
         local hdir = uuid and devices[uuid]
         if not hdir then error("mount: no such device '" .. tostring(device) .. "'", 2) end
         mounts[normalize(mountpoint)] = hdir
@@ -249,7 +254,7 @@ function fin.install(opts)
         return normalize(table.concat({ ... }, "/"))
     end
 
-    function fs.childs(vpath)
+    function fs.children(vpath)
         if normalize(vpath) == "/dev" then
             local list = {}
             for uuid in pairs(devices) do list[#list + 1] = uuid end

@@ -24,6 +24,26 @@ _G.math = require("math")
 _G.table = require("table")
 _G.string = require("string")
 
+-- Newer FicsIt-Networks versions removed findClass and look classes up in the
+-- global `classes` table instead. Returns nil (and warns once) for a class
+-- that doesn't exist, rather than crashing.
+if _G.findClass == nil then
+    local warned = {}
+    _G.findClass = function(name)
+        local ok, class = pcall(function()
+            return classes[name]
+        end)
+        if ok and class ~= nil then
+            return class
+        end
+        if not warned[name] then
+            warned[name] = true
+            print("findClass: no class named '" .. tostring(name) .. "'")
+        end
+        return nil
+    end
+end
+
 -- Global tables
 _G.os = {
     time = function()

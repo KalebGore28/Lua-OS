@@ -12,6 +12,21 @@ local getupvalue, upvaluejoin = debug.getupvalue, debug.upvaluejoin
 -- setting it with debug.setupvalue would change the environment of the whole
 -- file. upvaluejoin points just this function at a new slot instead.
 local function setFunctionEnv(func, env)
+    if not getupvalue then
+        -- FicsIt-Networks has no debug.getupvalue, so the _ENV slot can't be
+        -- looked up. Assume it is upvalue 1, as the original code did.
+        if upvaluejoin then
+            upvaluejoin(func, 1, function()
+                return env
+            end, 1)
+            return true
+        elseif setupvalue then
+            setupvalue(func, 1, env)
+            return true
+        end
+        log.warn("thread", "debug library has no way to set _ENV; thread shares the global environment")
+        return false
+    end
     local i = 1
     while true do
         local name = getupvalue(func, i)

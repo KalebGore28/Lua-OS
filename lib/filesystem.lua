@@ -12,7 +12,7 @@ local filesystemLib = {
 --
 
 -- Local Functions --
-local concat, childs, mount, sub = table.concat, filesystem.childs, filesystem.mount, string.sub
+local concat, childs, mount, sub = table.concat, filesystem.children, filesystem.mount, string.sub
 ---------------------
 -- Checks if drive is still connected.
 local findDrive = function(self, found_drive)
@@ -69,7 +69,7 @@ function filesystemLib.mount_drive(self, drive)
             perms = {}
         }
         print(concat({"Drive connected: '", drive, "' Path: ", self.drives[drive].path}))
-        mount(concat({"/dev", drive}), self.drives[drive].path)
+        mount(concat({"/dev/", drive}), self.drives[drive].path)
     else
         self.drives[drive] = {
             path = "/root",
@@ -173,7 +173,7 @@ end
 
 function filesystemLib.remove(self, path)
     if filesystem.isDir(path) then
-        for i, name in pairs(filesystem.childs(path .. "/")) do
+        for i, name in pairs(filesystem.children(path .. "/")) do
             self:remove(path .. "/" .. name)
             filesystem.remove(path .. "/" .. name)
         end

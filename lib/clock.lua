@@ -53,7 +53,8 @@ end
 -- OS Calling Functions
 function clockLib._authorized.timeupdate(self, timezone)
     local json = require('json')
-    local intcard = computer.getPCIDevices(findClass("FINInternetCard"))[1]
+    local intcardClass = findClass("FINInternetCard")
+    local intcard = intcardClass and computer.getPCIDevices(intcardClass)[1]
     if intcard then
         local req = intcard:request("http://worldtimeapi.org/api/timezone/" .. tostring(timezone), "GET", "")
         local _, data = req:await()

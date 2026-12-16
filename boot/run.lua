@@ -4,7 +4,7 @@ local bootOrder = {}
 local bootFolder = "/root/Lua-OS/boot"
 
 -- local functions--
-local insert, sort, concat, childs, path, doFile = table.insert, table.sort, table.concat, filesystem.childs,
+local insert, sort, concat, childs, path, doFile = table.insert, table.sort, table.concat, filesystem.children,
     filesystem.path, filesystem.doFile
 -------------------
 
