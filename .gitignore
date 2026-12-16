@@ -9,3 +9,5 @@
 !/rootfs/tmp/.gitkeep
 /rootfs/mnt/*
 !/rootfs/mnt/.gitkeep
+/rootfs/root/*
+!/rootfs/root/.gitkeep
