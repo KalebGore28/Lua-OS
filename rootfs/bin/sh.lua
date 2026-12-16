@@ -31,6 +31,15 @@ local insert, remove, concat = table.insert, table.remove, table.concat
 
 -- Key codes from OnKeyDown (Windows virtual-key codes).
 local KEY_BACKSPACE, KEY_ENTER, KEY_UP, KEY_DOWN = 8, 13, 38, 40
+local KEY_PAGEUP, KEY_PAGEDOWN, KEY_END, KEY_HOME = 33, 34, 35, 36
+-- The modifiers argument of a key event is a bit field: 1 left mouse,
+-- 2 right mouse, 4 Ctrl, 8 Shift, 16 Alt, 32 Cmd.
+local MOD_SHIFT = 8
+
+--- True if the Shift bit is set in a key event's modifiers.
+local function shiftHeld(modifiers)
+    return math.floor((tonumber(modifiers) or 0) / MOD_SHIFT) % 2 == 1
+end
 -- Colours, roughly a terminal's ANSI palette. blue is Arch's.
 local COLORS = {
     white = {1, 1, 1, 1},
@@ -48,7 +57,7 @@ local STATUS_TAGS = {
     FAILED = {"FAILED", COLORS.red},
     WARN = {" WARN ", COLORS.yellow}
 }
-local MAX_LINES = 200 -- scrollback kept in memory
+local MAX_LINES = 1000 -- scrollback kept in memory
 local MAX_HISTORY = 100 -- command lines kept for Up/Down
 
 --- Splits a command line into words, expanding variables and ~.
@@ -210,6 +219,7 @@ return function(process)
     local input = "" -- the line being typed
     local history, history_pos = {}, nil
     local dirty = true -- the screen needs redrawing
+    local scroll = 0 -- how many lines the view is scrolled up from the bottom
 
     local shell = {
         width = width,
@@ -279,6 +289,7 @@ return function(process)
         while #lines > MAX_LINES do
             remove(lines, 1)
         end
+        scroll = 0 -- new output jumps back to the bottom, like the Linux console
         dirty = true
     end
 
@@ -431,25 +442,63 @@ return function(process)
         end
     end
 
+    local function inputLines()
+        return wrap({{prompt() .. input .. "_", FG}}, {})
+    end
+
+    --- Scrolls the view up (positive) or down (negative) by `by` lines.
+    local function scrollBy(by)
+        local most = math.max(0, #lines + #inputLines() - height)
+        local new = math.max(0, math.min(most, scroll + by))
+        if new ~= scroll then
+            scroll = new
+            dirty = true
+        end
+    end
+
     local function draw()
         gpu:fill(0, 0, width, height, " ", FG, BG)
-        local input_lines = wrap({{prompt() .. input .. "_", FG}}, {})
-        -- Show as much of the end of the output as fits above the input.
-        local first = math.max(1, #lines - (height - #input_lines) + 1)
-        local y = 0
-        for i = first, #lines do
-            drawLine(y, lines[i])
-            y = y + 1
-        end
-        for _, line in ipairs(input_lines) do
-            drawLine(y, line)
-            y = y + 1
+        -- The screen shows the output followed by the prompt, scrolled so
+        -- its last row is `scroll` lines above the bottom.
+        local input_lines = inputLines()
+        local total = #lines + #input_lines
+        local last = total - scroll
+        local first = math.max(1, last - height + 1)
+        for i = first, last do
+            drawLine(i - first, lines[i] or input_lines[i - #lines])
         end
         gpu:flush()
         dirty = false
     end
 
-    local function onKeyDown(key)
+    --- Scrolling keys, like the Linux console and terminal emulators:
+    --- (Shift+)Page Up/Down move half a screen, Shift+Up/Down one line,
+    --- Shift+Home/End go to the top or bottom. Returns true if the key scrolled.
+    local function onScrollKey(key, modifiers)
+        local shift = shiftHeld(modifiers)
+        local half = math.max(1, math.floor(height / 2))
+        if key == KEY_PAGEUP then
+            scrollBy(half)
+        elseif key == KEY_PAGEDOWN then
+            scrollBy(-half)
+        elseif shift and key == KEY_UP then
+            scrollBy(1)
+        elseif shift and key == KEY_DOWN then
+            scrollBy(-1)
+        elseif shift and key == KEY_HOME then
+            scrollBy(MAX_LINES * 2)
+        elseif shift and key == KEY_END then
+            scrollBy(-scroll)
+        else
+            return false
+        end
+        return true
+    end
+
+    local function onKeyDown(key, modifiers)
+        if onScrollKey(key, modifiers) then
+            return
+        end
         if key == KEY_ENTER then
             local line = input
             input = ""
@@ -468,6 +517,7 @@ return function(process)
         else
             return
         end
+        scroll = 0 -- typing jumps back to the bottom
         dirty = true
     end
 
@@ -505,10 +555,15 @@ return function(process)
                 local ch = e[2]
                 if type(ch) == "string" and ch ~= "" and ch:byte(1) >= 32 then
                     input = input .. ch
+                    scroll = 0
                     dirty = true
                 end
             elseif e[1] == "OnKeyDown" then
-                onKeyDown(e[3]) -- e[3] is the key code
+                onKeyDown(e[3], e[4]) -- key code, modifiers
+            elseif e[1] == "OnMouseWheel" then
+                -- Only the GPU T2 sends this: position, wheel delta, modifiers.
+                local delta = tonumber(e[3]) or 0
+                scrollBy(delta > 0 and 3 or delta < 0 and -3 or 0)
             end
             e = process:pullEvent()
         end
