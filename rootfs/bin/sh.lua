@@ -37,7 +37,7 @@ local log = require("log")
 local insert, remove, concat = table.insert, table.remove, table.concat
 
 -- Key codes from OnKeyDown (Windows virtual-key codes).
-local KEY_BACKSPACE, KEY_ENTER, KEY_UP, KEY_DOWN = 8, 13, 38, 40
+local KEY_BACKSPACE, KEY_TAB, KEY_ENTER, KEY_UP, KEY_DOWN = 8, 9, 13, 38, 40
 local KEY_PAGEUP, KEY_PAGEDOWN, KEY_END, KEY_HOME = 33, 34, 35, 36
 -- The modifiers argument of a key event is a bit field: 1 left mouse,
 -- 2 right mouse, 4 Ctrl, 8 Shift, 16 Alt, 32 Cmd.
@@ -232,6 +232,7 @@ return function(process)
     local history, history_pos = {}, nil
     local dirty = true -- the screen needs redrawing
     local scroll = 0 -- how many lines the view is scrolled up from the bottom
+    local last_tab = false -- the last key was Tab (a second Tab lists the matches)
     local running = false -- a command is running
     local interrupted = false -- Ctrl+C was pressed while it ran
 
@@ -378,12 +379,13 @@ return function(process)
         return 0
     end
 
-    function builtins.help()
-        local names = {}
+    --- Every command name: the built-ins and the .lua files in $PATH, sorted.
+    local function commandNames()
+        local names, seen = {}, {}
         for name in pairs(builtins) do
+            seen[name] = true
             insert(names, name)
         end
-        local seen = {}
         for dir in (shell.env.PATH or ""):gmatch("[^:]+") do
             if filesystem.isDir(dir) then
                 for _, file in ipairs(filesystem.children(dir)) do
@@ -396,7 +398,11 @@ return function(process)
             end
         end
         table.sort(names)
-        shell.print("Commands: " .. concat(names, "  "))
+        return names
+    end
+
+    function builtins.help()
+        shell.print("Commands: " .. concat(commandNames(), "  "))
         shell.print("Run 'command --help' to see how to use one.")
         return 0
     end
@@ -518,6 +524,142 @@ return function(process)
         return true
     end
 
+    -- Tab completion, like bash ---------------------------------------------
+    --   - the first word completes command names; later words complete paths
+    --   - one match is filled in (with "/" for a folder, else a space)
+    --   - several matches fill in what they share; a second Tab lists them
+    --   - names starting with "." show only once a "." is typed
+    --   - cd completes folders only, like bash-completion
+
+    local COMPLETE_FOLDERS_ONLY = {cd = true}
+
+    --- Splits the input into the text before the word being completed and
+    --- the word. A backslash-escaped space belongs to the word.
+    local function currentWord()
+        local i = #input
+        while i > 0 and not (input:sub(i, i) == " " and input:sub(i - 1, i - 1) ~= "\\") do
+            i = i - 1
+        end
+        return input:sub(1, i), input:sub(i + 1)
+    end
+
+    local function escape(text)
+        return (text:gsub("([ \\'\"$])", "\\%1"))
+    end
+
+    local function unescape(word)
+        return (word:gsub("\\(.)", "%1"))
+    end
+
+    local function commonPrefix(list)
+        local prefix = list[1]
+        for i = 2, #list do
+            local other, n = list[i], 0
+            while n < #prefix and prefix:sub(n + 1, n + 1) == other:sub(n + 1, n + 1) do
+                n = n + 1
+            end
+            prefix = prefix:sub(1, n)
+        end
+        return prefix
+    end
+
+    --- What `word` could become: {word = full word, show = name to list, folder = bool}.
+    local function candidates(before, word)
+        local raw, found = unescape(word), {}
+        if not before:match("%S") and not raw:find("/", 1, true) then
+            for _, name in ipairs(commandNames()) do
+                if name:sub(1, #raw) == raw then
+                    insert(found, {word = name, show = name})
+                end
+            end
+            return found
+        end
+
+        local folders_only = COMPLETE_FOLDERS_ONLY[before:match("^%s*(%S+)") or ""]
+        local dir_part, base = raw:match("^(.*/)([^/]*)$")
+        if not dir_part then
+            dir_part, base = "", raw
+        end
+        local listing = dir_part
+        if listing:sub(1, 1) == "~" then
+            listing = (shell.env.HOME or "/") .. listing:sub(2)
+        end
+        local dir = shell.resolve(listing)
+        if not filesystem.isDir(dir) then
+            return found
+        end
+        local names = filesystem.children(dir)
+        if base:sub(1, 1) == "." then
+            insert(names, ".")
+            insert(names, "..")
+        end
+        for _, name in ipairs(names) do
+            if name:sub(1, #base) == base and (name:sub(1, 1) ~= "." or base:sub(1, 1) == ".") then
+                local is_folder = name == "." or name == ".." or filesystem.isDir((dir == "/" and "" or dir) .. "/" .. name)
+                if is_folder or not folders_only then
+                    insert(found, {word = dir_part .. name, show = name .. (is_folder and "/" or ""), folder = is_folder})
+                end
+            end
+        end
+        table.sort(found, function(a, b)
+            return a.show < b.show
+        end)
+        return found
+    end
+
+    --- Prints names in columns, filled top to bottom like bash and ls.
+    local function printColumns(names)
+        local widest = 0
+        for _, name in ipairs(names) do
+            widest = math.max(widest, #name)
+        end
+        local cols = math.max(1, math.floor((width + 2) / (widest + 2)))
+        local rows = math.ceil(#names / cols)
+        for r = 1, rows do
+            local parts = {}
+            for c = 1, cols do
+                local name = names[(c - 1) * rows + r]
+                if name then
+                    insert(parts, name .. (" "):rep(widest - #name))
+                end
+            end
+            shell.print((concat(parts, "  "):gsub("%s+$", "")))
+        end
+    end
+
+    local function onTab()
+        local before, word = currentWord()
+        local found = candidates(before, word)
+        if #found == 0 then
+            last_tab = true
+            return
+        end
+        local new
+        if #found == 1 then
+            new = escape(found[1].word) .. (found[1].folder and "/" or " ")
+        else
+            local words = {}
+            for i, f in ipairs(found) do
+                words[i] = f.word
+            end
+            new = escape(commonPrefix(words))
+        end
+        if new ~= word and #new >= #word then
+            input = before .. new
+        elseif #found > 1 and last_tab then
+            -- Second Tab: list the matches, then the prompt again, like bash.
+            shell.print(prompt() .. input)
+            local shown = {}
+            for i, f in ipairs(found) do
+                shown[i] = f.show
+            end
+            printColumns(shown)
+        end
+        last_tab = true
+        scroll = 0
+        dirty = true
+    end
+
     --- Ctrl+C: interrupts a running command, or throws away the line being
     --- typed, like bash.
     local function onInterrupt()
@@ -533,6 +675,9 @@ return function(process)
     end
 
     local function onKeyDown(key, modifiers)
+        if key ~= KEY_TAB then
+            last_tab = false
+        end
         if onScrollKey(key, modifiers) then
             return
         end
@@ -542,6 +687,10 @@ return function(process)
         end
         if running and key ~= KEY_BACKSPACE then
             -- While a command runs, only typing ahead is allowed.
+            return
+        end
+        if key == KEY_TAB then
+            onTab()
             return
         end
         if key == KEY_ENTER then
@@ -597,6 +746,7 @@ return function(process)
             local ch = e[2]
             if type(ch) == "string" and ch ~= "" and ch:byte(1) >= 32 and not held(e[3], MOD_CTRL) then
                 input = input .. ch
+                last_tab = false
                 scroll = 0
                 dirty = true
             end
