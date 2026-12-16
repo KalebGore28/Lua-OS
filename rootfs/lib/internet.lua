@@ -1,62 +1,32 @@
+-- lib/internet.lua
 local log = require("log")
 local internetLib = {
     intcards = {}
 }
 
 -- Local Functions --
-local getPCIDevices, concat = computer.getPCIDevices, table.concat
----------------------
--- Renames all internet cards.
-local renameIntcards = function(self)
-    local count = 1
-    for _, intcard_table in pairs(self.intcards) do
-        intcard_table.count = count
-    end
-end
-
--- Checks if internet card is already assigned.
-local findIntcard = function(self, found_intcard)
-    for assigned_intcard, _ in pairs(self.intcards) do
-        if assigned_intcard == found_intcard then
-            return true
-        end
-    end
-    return false
-end
-
--- Checks if internet card is still connected.
-local findIntcardConnected = function(Intcards, assigned_intcard)
-    for _, found_intcard in pairs(Intcards) do
-        if found_intcard == assigned_intcard then
-            return true
-        end
-    end
-    return false
-end
+local insert, remove = table.insert, table.remove
 ---------------------
 
---- Autodetects internet card.
----@param self table
-function internetLib.autodetect(self)
-    local intcardClass = findClass("FINInternetCard")
-    local Intcards = intcardClass and getPCIDevices(intcardClass) or {}
+-- The internet subsystem. The internet_card driver hands it cards, which are
+-- named inet0, inet1, ...
+--
+-- self.intcards: {dev, object}
 
-    -- Checks and removes invalid or removed internet cards.
-    for assigned_intcard, intcard_table in pairs(self.intcards) do
-        if not findIntcardConnected(Intcards, assigned_intcard) then
-            self.intcards[assigned_intcard] = nil
-            log.status("WARN", "inet", "Internet Card ", intcard_table.count, " was removed")
-        end
-    end
+--- Driver API: an internet card was found.
+---@param dev table the device from lib/devices.lua
+function internetLib.addCard(self, dev)
+    insert(self.intcards, {dev = dev, object = dev.object})
+    log.status("OK", "inet", "Found Internet Card ", dev.name)
+end
 
-    -- Assigns new internet cards.
-    for i, Intcard in pairs(Intcards) do
-        if not findIntcard(self, Intcard) then
-            self.intcards[Intcard] = {
-                count = i
-            }
-            log.status("OK", "inet", "Found Internet Card ", i)
-            renameIntcards(self)
+--- Driver API: an internet card is gone.
+function internetLib.removeCard(self, dev)
+    for i, card in ipairs(self.intcards) do
+        if card.object == dev.object then
+            remove(self.intcards, i)
+            log.status("WARN", "inet", "Internet Card ", dev.name, " was removed")
+            return
         end
     end
 end
@@ -68,8 +38,12 @@ end
 ---@param other string
 ---@return boolean, string
 function internetLib.request(self, url, cmd, other)
+    local card = self.intcards[1]
+    if not card then
+        return false, "No internet card"
+    end
     local stat, data = pcall(function()
-        local req = self.intcard:request(url, cmd, other)
+        local req = card.object:request(url, cmd, other)
         local _, data = req:await()
         return data
     end)

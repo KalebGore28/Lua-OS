@@ -2,9 +2,7 @@
 -- Like init on Linux: starts the shell, then runs the main loop for good.
 
 -- Hardware Libs
-local filesystemLib = require("filesystem")
-local internetLib = require("internet")
-local networkLib = require("network")
+local devices = require("devices")
 local gpuLib = require("gpu")
 local eventLib = require("events")
 
@@ -41,10 +39,7 @@ local function main_loop()
             next_tick = computer.millis() + TICK_MS
         end
 
-        filesystemLib:autodetect()
-        internetLib:autodetect()
-        networkLib:autodetect()
-        gpuLib:autodetect()
+        devices:scan()
         processLib:handle(processes)
         gpuLib:buffer_flush()
         log.flush()

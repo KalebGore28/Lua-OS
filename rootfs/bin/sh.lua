@@ -195,7 +195,7 @@ end
 return function(process)
     local gpuLib = require("gpu")
     -- Wait for a GPU with a screen (a Screen Driver card or a networked
-    -- screen). The main loop keeps looking for new hardware every tick.
+    -- screen). The main loop looks for new hardware every second.
     local has_screen, gpu = gpuLib:add_lessor(process)
     if not has_screen then
         log.status("WARN", "sh", "No GPU with a screen yet; waiting for one")

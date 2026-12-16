@@ -1,5 +1,5 @@
+-- lib/network.lua
 local log = require("log")
-local processLib = require("process")
 local networkLib = {
     netcards = {},
     max_app_ports = 10,
@@ -7,75 +7,43 @@ local networkLib = {
 }
 
 -- Local Functions --
-local concat, listen, getPCIDevices = table.concat, event.listen, computer.getPCIDevices
----------------------
--- Renames all network cards.
-local renameNetcards = function(self, Case)
-    local count = 1
-    for assigned_netcard, netcard_table in pairs(self.netcards) do
-        pcall(function()
-            assigned_netcard.nick = concat({"Netcard", count, ": ", Case.hash})
-            netcard_table.count = count
-        end)
-        count = count + 1
-    end
-end
-
--- Checks if netcard is already assigned.
-local findNetcard = function(self, found_netcard)
-    for assigned_netcard, _ in pairs(self.netcards) do
-        if assigned_netcard == found_netcard then
-            return true
-        end
-    end
-    return false
-end
-
--- Checks if netcard is still connected.
-local findNetcardConnected = function(Netcards, assigned_netcard)
-    for _, found_netcard in pairs(Netcards) do
-        if found_netcard == assigned_netcard then
-            return true
-        end
-    end
-    return false
-end
+local concat, insert, remove, listen, ignore = table.concat, table.insert, table.remove, event.listen, event.ignore
 ---------------------
 
---- Autodetects network cards.
----@param self table
-function networkLib.autodetect(self)
-    local netcardClass = findClass("NetworkCard")
-    local Netcards = netcardClass and getPCIDevices(netcardClass) or {}
-    local Case = computer:getInstance()
+-- The network subsystem. The network_card driver hands it cards, which are
+-- named eth0, eth1, ...
+--
+-- self.netcards: {dev, object, nick, sockets = {[port] = {process = process}}}
 
-    -- Checks and removes invalid or removed netcards.
-    for assigned_netcard, netcard_table in pairs(self.netcards) do
-        if not findNetcardConnected(Netcards, assigned_netcard) then
-            self.netcards[assigned_netcard] = nil
-            log.status("WARN", "net", "Network Card ", netcard_table.count, " was removed")
+--- Driver API: a network card was found.
+---@param dev table the device from lib/devices.lua
+function networkLib.addCard(self, dev)
+    local card = dev.object
+    card:closeAll()
+    listen(card)
+    insert(self.netcards, {
+        dev = dev,
+        object = card,
+        nick = card.nick,
+        sockets = {}
+    })
+    -- Name the card in-game after the computer, so it can be told apart.
+    pcall(function()
+        card.nick = concat({dev.name, ": ", computer.getInstance().hash})
+    end)
+    log.status("OK", "net", "Found Network Card ", dev.name)
+end
+
+--- Driver API: a network card is gone.
+function networkLib.removeCard(self, dev)
+    for i, card in ipairs(self.netcards) do
+        if card.object == dev.object then
+            pcall(ignore, dev.object)
+            remove(self.netcards, i)
+            log.status("WARN", "net", "Network Card ", dev.name, " was removed")
+            return
         end
     end
-
-    -- Assigns new netcards.
-    for i, Netcard in pairs(Netcards) do
-        if not findNetcard(self, Netcard) then
-            if not pcall(function()
-                Netcard:closeAll()
-                listen(Netcard)
-                self.netcards[Netcard] = {
-                    nick = Netcard.nick,
-                    count = i,
-                    sockets = {} -- [port] = {process = process}
-                }
-                log.status("OK", "net", "Found Network Card ", i)
-                renameNetcards(self, Case)
-            end) then
-                self.netcards[Netcard] = nil
-            end
-        end
-    end
-
 end
 
 -- function networkLib.newconnect(self, )

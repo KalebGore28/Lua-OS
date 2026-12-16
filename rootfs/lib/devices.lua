@@ -1,0 +1,240 @@
+-- lib/devices.lua
+-- The device manager: finds hardware and hands each device to its driver,
+-- like the Linux driver core and udev.
+--
+-- Drivers live in /lib/modules/<subsystem>/<driver>.lua and return a table:
+--
+--   return {
+--       name = "gpu_t1",                  -- shown by lsmod
+--       description = "FicsIt GPU T1",
+--       match = {                          -- the devices it drives
+--           {bus = "pci", class = "FINComputerGPU"},
+--       },
+--       prefix = "gpu",                    -- devices are named gpu0, gpu1, ...
+--       letters = false,                   -- true: sda, sdb, ... instead
+--       probe = function(dev) end,         -- a device was found; return false, err to refuse it
+--       remove = function(dev) end,        -- the device is gone
+--   }
+--
+-- A device (`dev`) is a table:
+--   name     "gpu0"
+--   object   the FicsIt-Networks object (or a drive's UUID)
+--   bus      "pci", "network" or "drive"
+--   class    the FicsIt-Networks class it matched
+--   driver   the driver table, or nil if no driver took it
+--
+-- Buses:
+--   pci      cards in the computer case        computer.getPCIDevices(class)
+--   network  things connected by cable         component.findComponent(class)
+--   drive    drives FicsIt-Networks put in /dev  filesystem.children("/dev")
+--
+-- FicsIt-Networks objects can't be table keys (two handles to the same
+-- object are == but not the same key), so devices are kept in a list and
+-- compared with ==.
+
+local log = require("log")
+
+local devices = {
+    MODULE_DIR = "/lib/modules",
+    SCAN_MS = 1000,     -- how often to look for added or removed hardware
+    drivers = {},       -- loaded drivers, in load order
+    list = {},          -- devices present now, in the order they were found
+}
+
+-- Local Functions --
+local insert, remove, sort, concat = table.insert, table.remove, table.sort, table.concat
+---------------------
+
+local last_scan = nil
+
+--- Finds the objects of one class on one bus. Errors are logged, not raised.
+local function listBus(bus, class)
+    local ok, found = pcall(function()
+        if bus == "drive" then
+            local drives = {}
+            for _, name in ipairs(filesystem.children("/dev")) do
+                if name ~= "serial" then
+                    insert(drives, name)
+                end
+            end
+            return drives
+        end
+        local classObject = findClass(class)
+        if not classObject then
+            return {}
+        end
+        if bus == "pci" then
+            return computer.getPCIDevices(classObject)
+        elseif bus == "network" then
+            if not component then
+                return {}
+            end
+            local ids = component.findComponent(classObject)
+            if #ids == 0 then
+                return {}
+            end
+            return component.proxy(ids)
+        end
+        error("unknown bus '" .. tostring(bus) .. "'")
+    end)
+    if ok then
+        return found
+    end
+    log.warn("devices", "Could not list ", bus, " ", tostring(class), ": ", found)
+    return {}
+end
+
+--- The index of the entry in `list` whose object is `object`, or nil.
+local function indexOf(list, object)
+    for i, entry in ipairs(list) do
+        if entry.object == object then
+            return i
+        end
+    end
+    return nil
+end
+
+--- The first free name for a driver: gpu0, gpu1, ... or sda, sdb, ...
+local function newName(driver)
+    local prefix = driver.prefix or driver.name
+    local n = 0
+    while true do
+        local name = driver.letters and prefix .. string.char(97 + n) or prefix .. n
+        local taken = false
+        for _, dev in ipairs(devices.list) do
+            if dev.name == name then
+                taken = true
+                break
+            end
+        end
+        if not taken then
+            return name
+        end
+        n = n + 1
+    end
+end
+
+--- A short name for an object's type, from tostring: "Object<Build_Screen_C>: ..."
+function devices.typeName(object)
+    if type(object) == "string" then
+        return "drive"
+    end
+    return tostring(object):match("<(.-)>") or tostring(object)
+end
+
+--- Loads every driver in /lib/modules/<subsystem>/.
+function devices.loadModules(self)
+    if not filesystem.isDir(self.MODULE_DIR) then
+        log.status("FAILED", "devices", "No module folder at ", self.MODULE_DIR)
+        return
+    end
+    local subsystems = filesystem.children(self.MODULE_DIR)
+    sort(subsystems)
+    local failed = 0
+    for _, subsystem in ipairs(subsystems) do
+        local dir = concat({self.MODULE_DIR, "/", subsystem})
+        if filesystem.isDir(dir) then
+            local files = filesystem.children(dir)
+            sort(files)
+            for _, file in ipairs(files) do
+                local path = concat({dir, "/", file})
+                if file:match("%.lua$") and filesystem.isFile(path) then
+                    local ok, driver = pcall(filesystem.doFile, path)
+                    if ok and type(driver) == "table" and driver.match then
+                        driver.name = driver.name or file:gsub("%.lua$", "")
+                        driver.subsystem = subsystem
+                        driver.path = path
+                        insert(self.drivers, driver)
+                        log.info("devices", "Loaded module ", driver.name, " (", path, ")")
+                    else
+                        failed = failed + 1
+                        log.status("FAILED", "devices", "Failed to load module ", path, ": ",
+                            ok and "it did not return a driver" or tostring(driver))
+                    end
+                end
+            end
+        end
+    end
+    if failed == 0 then
+        log.status("OK", "devices", "Started Load Kernel Modules")
+    end
+end
+
+--- Hands a new device to its driver.
+local function attach(self, found)
+    local driver = found.driver
+    local dev = {
+        name = newName(driver),
+        object = found.object,
+        bus = found.bus,
+        class = found.class,
+        type = devices.typeName(found.object)
+    }
+    insert(self.list, dev)
+    local ok, accepted, err = pcall(driver.probe, dev)
+    if ok and accepted ~= false then
+        dev.driver = driver
+        log.info("devices", "Bound ", dev.name, " (", dev.type, ") to ", driver.name)
+    else
+        log.status("FAILED", "devices", "Driver ", driver.name, " could not start ", dev.name, ": ",
+            tostring(ok and err or accepted))
+    end
+end
+
+--- Tells a device's driver it is gone.
+local function detach(self, i)
+    local dev = remove(self.list, i)
+    if dev.driver and dev.driver.remove then
+        local ok, err = pcall(dev.driver.remove, dev)
+        if not ok then
+            log.warn("devices", "Driver ", dev.driver.name, " failed removing ", dev.name, ": ", err)
+        end
+    end
+    log.info("devices", "Removed ", dev.name)
+end
+
+--- Looks for hardware that was added or removed. Does nothing if the last
+--- look was less than SCAN_MS ago, unless `force` is true.
+---@param force boolean
+function devices.scan(self, force)
+    local now = computer.millis()
+    if not force and last_scan and now - last_scan < self.SCAN_MS then
+        return
+    end
+    last_scan = now
+
+    -- Everything present now, each with the first driver that matches it.
+    local present = {}
+    for _, driver in ipairs(self.drivers) do
+        for _, match in ipairs(driver.match) do
+            for _, object in ipairs(listBus(match.bus, match.class)) do
+                if not indexOf(present, object) then
+                    insert(present, {object = object, driver = driver, bus = match.bus, class = match.class})
+                end
+            end
+        end
+    end
+
+    for i = #self.list, 1, -1 do
+        if not indexOf(present, self.list[i].object) then
+            detach(self, i)
+        end
+    end
+    for _, found in ipairs(present) do
+        if not indexOf(self.list, found.object) then
+            attach(self, found)
+        end
+    end
+end
+
+--- The device named `name` (like "gpu0"), or nil.
+function devices.get(self, name)
+    for _, dev in ipairs(self.list) do
+        if dev.name == name then
+            return dev
+        end
+    end
+    return nil
+end
+
+return devices
