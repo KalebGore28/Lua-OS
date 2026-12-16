@@ -1,24 +1,20 @@
--- boot/run.lua
--- The EEPROM mounts the OS drive at /root and runs this file. It runs each
--- boot step below, in order, from this folder.
+-- /boot/run.lua
+-- The EEPROM mounts the OS drive at / and runs this file. It runs each boot
+-- step below, in order, from /boot.
 --
 --   globals   require(), standard library replacements, findClass
 --   hardware  finds drives, cards, GPUs and screens
---   root      starts the shell and runs the main loop (never returns)
+--   init      starts the shell and runs the main loop (never returns)
 
-_G.OS_ROOT = "/root/Lua-OS"
-
-local STEPS = {"globals", "hardware", "root"}
+local STEPS = {"globals", "hardware", "init"}
 
 local concat, tostring = table.concat, tostring
 local log
 
 for _, step in ipairs(STEPS) do
-    local path = OS_ROOT .. "/boot/" .. step .. ".lua"
+    local path = "/boot/" .. step .. ".lua"
     if log then
         log.info("boot", "Running '", path, "'")
-    else
-        print("Running '" .. path .. "'")
     end
 
     local ok, err = xpcall(filesystem.doFile, debug.traceback, path)

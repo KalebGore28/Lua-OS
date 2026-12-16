@@ -2,7 +2,10 @@
 !/.gitattributes
 .DS_Store
 
-# Simulator output (see dev/README.md)
-/logs/
-/media/
-/dev/.sim/
+# Written by Lua-OS while it runs (in-game or in the simulator)
+/rootfs/var/log/*
+!/rootfs/var/log/.gitkeep
+/rootfs/tmp/*
+!/rootfs/tmp/.gitkeep
+/rootfs/mnt/*
+!/rootfs/mnt/.gitkeep

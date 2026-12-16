@@ -1,4 +1,4 @@
--- boot/hardware.lua
+-- /boot/hardware.lua
 -- Finds the drives, cards, GPUs and screens that are plugged in now. The main
 -- loop keeps checking for hardware added or removed later.
 

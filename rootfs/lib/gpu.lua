@@ -1,3 +1,4 @@
+local log = require("log")
 local gpuLib = {
     gpus = {}
 }
@@ -89,7 +90,7 @@ function gpuLib.autodetect(self)
                         found_gpu:bindScreen(found_screen)
                         listen(found_gpu)
                     end)
-                    print(concat({"Binding ", tostring(found_screen), " to GPU", i}))
+                    log.info("gpu", concat({"Binding ", tostring(found_screen), " to GPU", i}))
                     break
                 end
             end
@@ -106,7 +107,7 @@ function gpuLib.autodetect(self)
                         gpu:bindScreen(found_screen)
                         listen(gpu)
                     end)
-                    print(concat({"Binding GPU", gpu_table.count, " to ", tostring(gpu_table.screen)}))
+                    log.info("gpu", concat({"Binding GPU", gpu_table.count, " to ", tostring(gpu_table.screen)}))
                     break
                 end
             end
@@ -117,7 +118,7 @@ function gpuLib.autodetect(self)
     for _, gpu_table in pairs(self.gpus) do
         if gpu_table.screen then
             if not findScreenConnected(Screens, gpu_table.screen) then
-                print(concat({"WARNING! Screen disconnected from GPU", gpu_table.count, "!"}))
+                log.warn("gpu", concat({"Screen disconnected from GPU", gpu_table.count, "!"}))
                 gpu_table.screen = nil
             end
         end
@@ -126,7 +127,7 @@ function gpuLib.autodetect(self)
     -- Checks and removes invalid or removed gpus. (4)
     for gpu, gpu_table in pairs(self.gpus) do
         if not findGPUConnected(GPUs, gpu) then
-            print(concat({"WARNING! GPU", gpu_table.count, " disconnected from ", tostring(gpu_table.screen), "!"}))
+            log.warn("gpu", concat({"GPU", gpu_table.count, " disconnected from ", tostring(gpu_table.screen), "!"}))
             self.gpus[gpu] = nil
         end
     end

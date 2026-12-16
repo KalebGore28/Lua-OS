@@ -1,3 +1,4 @@
+local log = require("log")
 local filesystemLib = {
     drives = {}
 }
@@ -63,7 +64,7 @@ end
 function filesystemLib.mount_drive(self, drive)
     if drive ~= root_uuid then
         local UniqueID = sub(drive, 1, 5)
-        local media = OS_ROOT .. "/media"
+        local media = "/mnt"
         if not filesystem.isDir(media) then
             filesystem.createDir(media)
         end
@@ -72,15 +73,15 @@ function filesystemLib.mount_drive(self, drive)
             files = {},
             perms = {}
         }
-        print(concat({"Drive connected: '", drive, "' Path: ", self.drives[drive].path}))
+        log.info("fs", concat({"Drive connected: '", drive, "' Path: ", self.drives[drive].path}))
         mount(concat({"/dev/", drive}), self.drives[drive].path)
     else
         self.drives[drive] = {
-            path = "/root",
+            path = "/",
             files = {},
             perms = {}
         }
-        print(concat({"Root Drive: '", drive, "' Path: /root"}))
+        log.info("fs", concat({"Root Drive: '", drive, "' Path: /"}))
     end
 end
 
@@ -93,7 +94,7 @@ function filesystemLib.unmount_drive(self, rm_drive)
             error("ERROR! ROOT DRIVE CANNOT BE UNMOUNTED WHILE ON!")
         elseif drive == rm_drive then
             self.drives[drive] = nil
-            print(concat({"Drive: '", drive, "' was disconnected."}))
+            log.warn("fs", concat({"Drive: '", drive, "' was disconnected."}))
         end
     end
 end

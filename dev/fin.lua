@@ -3,10 +3,12 @@
 -- and be tested on a normal desktop Lua 5.4 instead of inside Satisfactory.
 --
 -- It installs the globals FIN provides (computer, event, filesystem,
--- findClass) and maps the virtual FIN filesystem onto folders on disk:
+-- classes) and maps the virtual FIN filesystem onto folders on disk:
 --
---   /dev/<ROOT_UUID>  ->  <repo>/dev/.sim/drive     (mounted at /root by the EEPROM)
---   /root/Lua-OS      ->  <repo>                    (so the sim runs your working copy)
+--   /dev/<ROOT_UUID>  ->  <repo>/rootfs   (mounted at / by the EEPROM)
+--
+-- so the sim runs your working copy, and writes (logs, /tmp) land in rootfs
+-- just as they do in-game.
 --
 -- Only the parts of the API that Lua-OS uses are emulated. If the OS starts
 -- calling something new, add it here; an unknown call fails loudly on purpose.
@@ -32,7 +34,6 @@ end
 -- Directory containing this file, then its parent (the repo root).
 local this_dir = (debug.getinfo(1, "S").source:sub(2):match("^(.*)[/\\]") or ".")
 fin.repo_dir = this_dir .. SEP .. ".."
-fin.sim_dir = this_dir .. SEP .. ".sim"
 
 fin.ROOT_UUID = "SIMROOT0000000000000000000000000"
 
@@ -345,14 +346,13 @@ function fin.install(opts)
         return file
     end
 
-    -- Fresh drive for this run; Lua-OS itself comes from the working copy.
-    fin.addDrive(fin.ROOT_UUID, fin.sim_dir .. "/drive")
-    fin.map("/root/Lua-OS", fin.repo_dir)
+    -- The OS drive is the working copy's rootfs.
+    fin.addDrive(fin.ROOT_UUID, fin.repo_dir .. "/rootfs")
 
     if opts.eeprom then
         fin.eeprom = opts.eeprom
     else
-        local f = assert(host.io.open(fin.repo_dir .. "/etc/eeprom.lua", "rb"))
+        local f = assert(host.io.open(fin.repo_dir .. "/rootfs/boot/eeprom.lua", "rb"))
         fin.eeprom = f:read("a")
         f:close()
     end

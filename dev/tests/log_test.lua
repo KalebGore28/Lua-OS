@@ -18,16 +18,16 @@ end
 TestLog = {}
 
 function TestLog:setUp()
-    -- Write to the simulated drive, not the repo's logs/ folder.
+    -- Write to /tmp, not the OS's real log in /var/log.
     self.saved = { dir = log.dir, echo = log.echo, capture = log.capture_print }
-    log.dir = "/root/test-logs"
+    log.dir = "/tmp/test-logs"
     log.echo = false
     log.capture_print = false
     log.started = false
     log.buffer = {}
     filesystem.createDir(log.dir)
-    filesystem.remove(log.dir .. "/latest.log")
-    filesystem.remove(log.dir .. "/previous.log")
+    filesystem.remove(log.dir .. "/lua-os.log")
+    filesystem.remove(log.dir .. "/lua-os.log.1")
 end
 
 function TestLog:tearDown()
@@ -40,15 +40,15 @@ function TestLog:testInfoIsBufferedUntilFlush()
     log.start()
     log.flush()
     log.info("test", "hello ", 42)
-    lu.assertNotStrContains(read(log.dir .. "/latest.log"), "hello 42")
+    lu.assertNotStrContains(read(log.dir .. "/lua-os.log"), "hello 42")
     log.flush()
-    lu.assertStrContains(read(log.dir .. "/latest.log"), "INFO  test: hello 42")
+    lu.assertStrContains(read(log.dir .. "/lua-os.log"), "INFO  test: hello 42")
 end
 
 function TestLog:testErrorIsWrittenImmediately()
     log.start()
     log.error("test", "it broke")
-    lu.assertStrContains(read(log.dir .. "/latest.log"), "ERROR test: it broke")
+    lu.assertStrContains(read(log.dir .. "/lua-os.log"), "ERROR test: it broke")
 end
 
 function TestLog:testLevelFilter()
@@ -58,7 +58,7 @@ function TestLog:testLevelFilter()
     log.warn("test", "loud")
     log.flush()
     log.level = 1
-    local text = read(log.dir .. "/latest.log")
+    local text = read(log.dir .. "/lua-os.log")
     lu.assertNotStrContains(text, "quiet")
     lu.assertStrContains(text, "loud")
 end
@@ -70,6 +70,6 @@ function TestLog:testPreviousBootIsKept()
     log.started = false
     log.start()
     log.flush()
-    lu.assertStrContains(read(log.dir .. "/previous.log"), "first boot")
-    lu.assertNotStrContains(read(log.dir .. "/latest.log"), "first boot")
+    lu.assertStrContains(read(log.dir .. "/lua-os.log.1"), "first boot")
+    lu.assertNotStrContains(read(log.dir .. "/lua-os.log"), "first boot")
 end

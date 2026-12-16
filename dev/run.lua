@@ -6,8 +6,8 @@
 --   lua dev/run.lua --screen        print the GPU's last frame at the end
 --   lua dev/run.lua --no-gpu        boot with no GPU or screen attached
 --
--- Logs end up in logs/latest.log in your working copy: the same place the OS
--- writes them in-game.
+-- Logs end up in rootfs/var/log/lua-os.log in your working copy: the same
+-- place the OS writes them in-game.
 
 package.path = (debug.getinfo(1, "S").source:sub(2):match("^(.*)[/\\]") or ".") .. "/?.lua;" .. package.path
 local fin = require("fin")

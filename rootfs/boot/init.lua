@@ -1,5 +1,5 @@
--- boot/root.lua
--- Starts the shell, then runs the main loop for good.
+-- /boot/init.lua
+-- Like init on Linux: starts the shell, then runs the main loop for good.
 
 -- Hardware Libs
 local filesystemLib = require("filesystem")
@@ -12,7 +12,7 @@ local eventLib = require("events")
 local processLib = require("process")
 local log = require("log")
 
-local shell_func = filesystem.doFile(OS_ROOT .. "/bin/shell.lua")
+local shell_func = filesystem.doFile("/bin/sh.lua")
 local _, shell = processLib.create("shell", shell_func)
 
 -- Processes

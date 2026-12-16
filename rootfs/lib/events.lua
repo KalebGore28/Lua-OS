@@ -8,7 +8,7 @@
 --       events:subscribe(process, device)
 --   - Each event name is logged the first time it arrives, with its sender
 --     and arguments, so the names FicsIt-Networks uses show up in
---     logs/latest.log.
+--     /var/log/lua-os.log.
 --
 -- A process reads its events with process:pullEvent(), which returns a table:
 -- {name, ...} (the sender is left out), or nil when there are none.

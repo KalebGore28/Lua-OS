@@ -1,7 +1,7 @@
 --- Lua-OS bootloader --------------------------
 -- Paste this into the computer's EEPROM. It mounts the drive that has
--- Lua-OS on it at /root, then runs the OS's boot script.
-local BOOT = "/root/Lua-OS/boot/run.lua"
+-- Lua-OS on it at /, then runs the OS's boot script.
+local BOOT = "/boot/run.lua"
 
 computer.beep(5.0)
 print("Starting Lua-OS...")
@@ -14,12 +14,12 @@ end
 
 --- Finds the drive with Lua-OS ----------------
 for _, drive in pairs(filesystem.children("/dev")) do
-    if drive ~= "serial" and filesystem.mount("/dev/" .. drive, "/root") then
+    if drive ~= "serial" and filesystem.mount("/dev/" .. drive, "/") then
         if filesystem.isFile(BOOT) then
             root_uuid = drive
             break
         end
-        filesystem.unmount("/root")
+        filesystem.unmount("/")
     end
 end
 if root_uuid == nil then

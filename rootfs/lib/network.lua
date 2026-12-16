@@ -1,3 +1,4 @@
+local log = require("log")
 local processLib = require("process")
 local networkLib = {
     netcards = {},
@@ -52,7 +53,7 @@ function networkLib.autodetect(self)
     for assigned_netcard, netcard_table in pairs(self.netcards) do
         if not findNetcardConnected(Netcards, assigned_netcard) then
             self.netcards[assigned_netcard] = nil
-            print(concat({"Network Card ", netcard_table.count, " was removed!"}))
+            log.warn("net", concat({"Network Card ", netcard_table.count, " was removed!"}))
         end
     end
 
@@ -67,7 +68,7 @@ function networkLib.autodetect(self)
                     count = i,
                     sockets = {} -- [port] = {process = process}
                 }
-                print(concat({"Network Card ", i, " found!"}))
+                log.info("net", concat({"Network Card ", i, " found!"}))
                 renameNetcards(self, Case)
             end) then
                 self.netcards[Netcard] = nil

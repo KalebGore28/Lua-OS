@@ -19,9 +19,9 @@ lua dev/run.lua --screen       # print the GPU's last frame at the end
 lua dev/run.lua --no-gpu       # boot with no GPU or screen attached
 ```
 
-Everything the OS logs or prints goes to `logs/latest.log`. The previous run
-is kept as `logs/previous.log`. In-game, the logger writes to the same place
-(`/root/Lua-OS/logs/`), so you can read the log from the save's drive folder.
+Everything the OS logs or prints goes to `rootfs/var/log/lua-os.log`. The
+previous run is kept as `lua-os.log.1`. In-game, the logger writes to the same
+place (`/var/log/` on the OS drive).
 
 ## Run the tests
 
@@ -31,17 +31,13 @@ lua dev/test.lua -p Thread     # only tests whose name matches
 lua dev/test.lua -v            # verbose
 ```
 
-Tests load the real libraries from `lib/` through the OS's own `require`.
+Tests load the real libraries from `rootfs/lib/` through the OS's own `require`.
 
 ## How it works
 
 `dev/fin.lua` installs the globals FIN provides (`computer`, `event`,
-`filesystem`, `findClass`) and maps the game's virtual filesystem to folders:
-
-| In the game          | On your disk          |
-| -------------------- | --------------------- |
-| `/root/Lua-OS`       | this repository       |
-| `/root` (everything else) | `dev/.sim/drive` |
+`filesystem`, `classes`) and gives the simulated computer one drive: the
+repository's `rootfs/` folder, which the EEPROM mounts at `/`, as in-game.
 
 It also provides a fake GPU and screen, an event queue (`fin.push(...)`) and a
 tick limit, so the OS's endless main loop stops after N ticks.

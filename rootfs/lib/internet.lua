@@ -1,3 +1,4 @@
+local log = require("log")
 local internetLib = {
     intcards = {}
 }
@@ -44,7 +45,7 @@ function internetLib.autodetect(self)
     for assigned_intcard, intcard_table in pairs(self.intcards) do
         if not findIntcardConnected(Intcards, assigned_intcard) then
             self.intcards[assigned_intcard] = nil
-            print(concat({"Internet Card ", intcard_table.count, " was removed!"}))
+            log.warn("inet", concat({"Internet Card ", intcard_table.count, " was removed!"}))
         end
     end
 
@@ -54,7 +55,7 @@ function internetLib.autodetect(self)
             self.intcards[Intcard] = {
                 count = i
             }
-            print(concat({"Internet Card ", i, " found!"}))
+            log.info("inet", concat({"Internet Card ", i, " found!"}))
             renameIntcards(self)
         end
     end

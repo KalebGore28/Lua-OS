@@ -1,6 +1,6 @@
 -- lib/log.lua
--- Writes log lines to OS_ROOT/logs/latest.log (and to the console).
--- The previous boot's log is kept as previous.log.
+-- Writes log lines to /var/log/lua-os.log (and to the console).
+-- The previous boot's log is kept as /var/log/lua-os.log.1.
 --
 -- Usage:
 --   local log = require("log")
@@ -12,12 +12,13 @@
 -- in the file.
 
 local log = {
-    dir = (OS_ROOT or "/root/Lua-OS") .. "/logs",
-    file = "latest.log",
-    previous = "previous.log",
+    dir = "/var/log",
+    file = "lua-os.log",
+    previous = "lua-os.log.1",
     levels = { DEBUG = 1, PRINT = 2, INFO = 2, WARN = 3, ERROR = 4 },
     level = 1, -- lowest level that gets written (1 = everything)
-    echo = true, -- also print to the computer's console
+    echo = true, -- also print to the computer's console...
+    echo_level = 1, -- ...from this level up (1 = everything, 3 = WARN and ERROR)
     capture_print = true, -- send every print() to the log as well
     max_buffer = 200, -- flush early if this many lines pile up
     buffer = {},
@@ -118,7 +119,7 @@ function log.write(level, source, ...)
     local ms = computer and computer.millis and computer.millis() or 0
     local line = ("[%9.3f] %-5s %s: %s"):format(ms / 1000, level, tostring(source), concat(parts))
     insert(log.buffer, line)
-    if log.echo and level ~= "PRINT" then
+    if log.echo and level ~= "PRINT" and (log.levels[level] or 0) >= log.echo_level then
         console_print(line)
     end
     if level == "ERROR" or #log.buffer >= log.max_buffer then

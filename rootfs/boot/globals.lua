@@ -1,11 +1,11 @@
--- boot/globals.lua
+-- /boot/globals.lua
 -- Sets up require() for the OS's own libraries, the replacement standard
 -- libraries, and fixes for API differences between FicsIt-Networks versions.
 
--- require("name") loads OS_ROOT/lib/name.lua once and caches what it returns.
+-- require("name") loads /lib/name.lua once and caches what it returns.
 local require = {
     cached_lib = {},
-    dir = OS_ROOT .. "/lib/"
+    dir = "/lib/"
 }
 
 setmetatable(require, {
@@ -44,7 +44,7 @@ if _G.findClass == nil then
         end
         if not warned[name] then
             warned[name] = true
-            print("findClass: no class named '" .. tostring(name) .. "'")
+            require("log").warn("findClass", "no class named '", tostring(name), "'")
         end
         return nil
     end

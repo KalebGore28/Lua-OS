@@ -8,7 +8,7 @@ TestThread = {}
 
 function TestThread:setUp()
     self.saved = { dir = log.dir, echo = log.echo }
-    log.dir = "/root/test-logs"
+    log.dir = "/tmp/test-logs"
     log.echo = false
     filesystem.createDir(log.dir)
 end
@@ -69,7 +69,7 @@ function TestThread:testCrashIsLoggedAndThreadRestarts()
     end)
     t:resume()
     log.flush()
-    local f = filesystem.open(log.dir .. "/latest.log", "r")
+    local f = filesystem.open(log.dir .. "/lua-os.log", "r")
     local text = f:read(1000000)
     f:close()
     lu.assertStrContains(text, "thread:boom")

@@ -1,5 +1,5 @@
--- bin/shell.lua
--- The shell: a prompt on the screen that runs commands from bin/.
+-- /bin/sh.lua
+-- The shell: a prompt on the screen that runs commands found in $PATH.
 --
 -- Command lines are split into words much like bash does:
 --   'single quotes'   everything inside is literal
@@ -8,7 +8,8 @@
 --   $NAME ${NAME} $?  shell variables ($? is the last exit status)
 --   ~  ~/path         at the start of a word: $HOME
 --
--- Commands are files in bin/. Most build one with lib/command.lua (flags,
+-- Commands are files in the folders listed in $PATH (just /bin for now),
+-- named <command>.lua. Most build one with /lib/command.lua (flags,
 -- --help and errors for free) and return it; the shell calls
 -- cmd:execute(args, shell). A file may also return a plain
 -- function(args, shell). Commands load fresh each run, so an edited command
@@ -16,7 +17,7 @@
 --
 -- What a command gets as `shell`:
 --   shell.print(...)        write a line on the screen
---   shell.env               variables: HOME, PWD, OLDPWD, USER, HOSTNAME, ...
+--   shell.env               variables: HOME, PATH, PWD, OLDPWD, USER, HOSTNAME, ...
 --   shell.cwd               the current folder (same as env.PWD)
 --   shell.resolve(path)     turn a path into an absolute one
 --   shell.setCwd(path)      change folder; updates PWD and OLDPWD
@@ -138,8 +139,26 @@ local function normalize(path)
     return "/" .. concat(parts, "/")
 end
 
---- The computer case's nick, or "lua-os".
+--- Reads a whole (small) file, or returns nil.
+local function readFile(path)
+    if not filesystem.isFile(path) then
+        return nil
+    end
+    local ok, text = pcall(function()
+        local f = filesystem.open(path, "r")
+        local data = f:read(65536)
+        f:close()
+        return data
+    end)
+    return ok and text or nil
+end
+
+--- The host name: /etc/hostname, else the computer case's nick, else "lua-os".
 local function hostname()
+    local name = (readFile("/etc/hostname") or ""):match("^%s*(%S+)")
+    if name then
+        return name
+    end
     local ok, nick = pcall(function()
         return computer.getInstance().nick
     end)
@@ -147,6 +166,12 @@ local function hostname()
         return (nick:gsub("%s+", "-"))
     end
     return "lua-os"
+end
+
+--- PRETTY_NAME from /etc/os-release.
+local function osName()
+    local text = readFile("/etc/os-release") or ""
+    return text:match('PRETTY_NAME="([^"]*)"') or text:match("PRETTY_NAME=(%S+)") or "Lua-OS"
 end
 
 return function(process)
@@ -163,9 +188,10 @@ return function(process)
         width = width,
         env = {
             HOME = "/root",
+            PATH = "/bin",
             USER = "root",
             HOSTNAME = hostname(),
-            SHELL = OS_ROOT .. "/bin/shell.lua",
+            SHELL = "/bin/sh",
             ["?"] = 0
         }
     }
@@ -234,6 +260,20 @@ return function(process)
         return true
     end
 
+    --- Finds a command's file in $PATH, or returns nil.
+    local function findCommand(name)
+        if name == "sh" or not name:match("^[%w_%-%.]+$") then
+            return nil
+        end
+        for dir in (shell.env.PATH or ""):gmatch("[^:]+") do
+            local path = dir .. "/" .. name .. ".lua"
+            if filesystem.isFile(path) then
+                return path
+            end
+        end
+        return nil
+    end
+
     -- Commands built into the shell, because they change the shell itself.
     local builtins = {}
 
@@ -248,10 +288,16 @@ return function(process)
         for name in pairs(builtins) do
             insert(names, name)
         end
-        for _, file in ipairs(filesystem.children(OS_ROOT .. "/bin")) do
-            local name = file:match("^(.+)%.lua$")
-            if name and name ~= "shell" then
-                insert(names, name)
+        local seen = {}
+        for dir in (shell.env.PATH or ""):gmatch("[^:]+") do
+            if filesystem.isDir(dir) then
+                for _, file in ipairs(filesystem.children(dir)) do
+                    local name = file:match("^(.+)%.lua$")
+                    if name and name ~= "sh" and not seen[name] then
+                        seen[name] = true
+                        insert(names, name)
+                    end
+                end
             end
         end
         table.sort(names)
@@ -267,8 +313,8 @@ return function(process)
             return builtins[name](words)
         end
 
-        local path = OS_ROOT .. "/bin/" .. name .. ".lua"
-        if name == "shell" or not name:match("^[%w_%-%.]+$") or not filesystem.isFile(path) then
+        local path = findCommand(name)
+        if not path then
             shell.print(name .. ": command not found")
             return 127
         end
@@ -280,7 +326,7 @@ return function(process)
             elseif type(cmd) == "function" then
                 return cmd(words, shell)
             end
-            error("bin/" .. name .. ".lua doesn't return a command")
+            error(path .. " doesn't return a command")
         end)
         if not ok then
             shell.print(name .. ": " .. tostring(status))
@@ -347,7 +393,7 @@ return function(process)
         dirty = true
     end
 
-    shell.print("Lua-OS. Type 'help' for commands.")
+    shell.print(osName() .. ". Type 'help' for commands.")
     while true do
         local e = process:pullEvent()
         while e do
