@@ -7,7 +7,7 @@ return {
     name = "gpu_t1",
     description = "FicsIt GPU T1",
     match = {
-        {bus = "pci", class = "FINComputerGPU"}
+        {bus = "pci", class = "FINComputerGPU", kind = "VGA compatible controller", label = "FicsIt GPU T1"}
     },
     prefix = "gpu",
     probe = function(dev)

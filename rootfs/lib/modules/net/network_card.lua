@@ -7,7 +7,7 @@ return {
     name = "network_card",
     description = "FicsIt Network Card",
     match = {
-        {bus = "pci", class = "NetworkCard"}
+        {bus = "pci", class = "NetworkCard", kind = "Ethernet controller", label = "FicsIt Network Card"}
     },
     prefix = "eth",
     probe = function(dev)

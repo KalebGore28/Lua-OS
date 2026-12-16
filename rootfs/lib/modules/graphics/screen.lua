@@ -11,8 +11,8 @@ return {
     name = "screen",
     description = "FicsIt screens (Screen Driver card, networked screens)",
     match = {
-        {bus = "pci", class = "FINComputerScreen"},
-        {bus = "network", class = "Screen"}
+        {bus = "pci", class = "FINComputerScreen", kind = "Display controller", label = "FicsIt Screen Driver"},
+        {bus = "network", class = "Screen", kind = "Display", label = "FicsIt networked screen"}
     },
     prefix = "screen",
     probe = function(dev)

@@ -246,6 +246,20 @@ return function(process)
         local line, used = {}, 0
         for _, span in ipairs(spans) do
             local text, color = tostring(span[1]), span[2] or FG
+            if text:find("\t", 1, true) then
+                -- A tab moves to the next multiple of 8 columns, as in a terminal.
+                local expanded, col = {}, used
+                for piece, tab in text:gmatch("([^\t]*)(\t?)") do
+                    insert(expanded, piece)
+                    col = col + #piece
+                    if tab ~= "" then
+                        local n = 8 - col % 8
+                        insert(expanded, (" "):rep(n))
+                        col = col + n
+                    end
+                end
+                text = concat(expanded)
+            end
             while text ~= "" do
                 if used == width then
                     insert(into, line)

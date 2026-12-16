@@ -8,7 +8,9 @@
 --       name = "gpu_t1",                  -- shown by lsmod
 --       description = "FicsIt GPU T1",
 --       match = {                          -- the devices it drives
---           {bus = "pci", class = "FINComputerGPU"},
+--           {bus = "pci", class = "FINComputerGPU",
+--            kind = "VGA compatible controller",  -- shown by lspci
+--            label = "FicsIt GPU T1"},
 --       },
 --       prefix = "gpu",                    -- devices are named gpu0, gpu1, ...
 --       letters = false,                   -- true: sda, sdb, ... instead
@@ -21,6 +23,9 @@
 --   object   the FicsIt-Networks object (or a drive's UUID)
 --   bus      "pci", "network" or "drive"
 --   class    the FicsIt-Networks class it matched
+--   kind     what sort of device it is, like "Ethernet controller"
+--   label    its product name, like "FicsIt Network Card"
+--   type     the object's type from tostring, like "Build_GPU_T1_C"
 --   driver   the driver table, or nil if no driver took it
 --
 -- Buses:
@@ -166,8 +171,10 @@ local function attach(self, found)
     local dev = {
         name = newName(driver),
         object = found.object,
-        bus = found.bus,
-        class = found.class,
+        bus = found.match.bus,
+        class = found.match.class,
+        kind = found.match.kind or "Device",
+        label = found.match.label or driver.description or driver.name,
         type = devices.typeName(found.object)
     }
     insert(self.list, dev)
@@ -209,7 +216,7 @@ function devices.scan(self, force)
         for _, match in ipairs(driver.match) do
             for _, object in ipairs(listBus(match.bus, match.class)) do
                 if not indexOf(present, object) then
-                    insert(present, {object = object, driver = driver, bus = match.bus, class = match.class})
+                    insert(present, {object = object, driver = driver, match = match})
                 end
             end
         end

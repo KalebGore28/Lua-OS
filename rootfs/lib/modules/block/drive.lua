@@ -10,7 +10,7 @@ return {
     name = "drive",
     description = "FicsIt drives",
     match = {
-        {bus = "drive"}
+        {bus = "drive", kind = "Disk", label = "FicsIt drive"}
     },
     prefix = "sd",
     letters = true,

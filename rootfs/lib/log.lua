@@ -17,6 +17,10 @@
 --   log.status("WARN", "gpu", "Screen disconnected")
 -- go to the log like any other line, and are also queued for the screen:
 -- the shell shows them as "[  OK  ] Found Network Card 1".
+--
+-- The last max_ring lines (everything but print() output) are also kept in
+-- memory, like the Linux kernel's ring buffer. dmesg reads them with
+-- log.ring() and clears them with log.clearRing().
 
 local log = {
     dir = "/var/log",
@@ -31,8 +35,12 @@ local log = {
     buffer = {},
     started = false,
     statuses = {}, -- status lines waiting for the screen: {state = "OK", text = "..."}
-    max_statuses = 100
+    max_statuses = 100,
+    max_ring = 500 -- lines kept in memory for dmesg
 }
+
+-- The ring buffer: {ms, level, source, text}, oldest first.
+local ring = {}
 
 -- The log level each status is written at.
 local STATUS_LEVELS = { OK = "INFO", FAILED = "ERROR", WARN = "WARN" }
@@ -131,6 +139,12 @@ function log.write(level, source, ...)
     local ms = computer and computer.millis and computer.millis() or 0
     local line = ("[%9.3f] %-5s %s: %s"):format(ms / 1000, level, tostring(source), concat(parts))
     insert(log.buffer, line)
+    if level ~= "PRINT" then
+        insert(ring, {ms = ms, level = level, source = tostring(source), text = concat(parts)})
+        if #ring > log.max_ring then
+            table.remove(ring, 1)
+        end
+    end
     if log.echo and level ~= "PRINT" and (log.levels[level] or 0) >= log.echo_level then
         console_print(line)
     end
@@ -155,6 +169,20 @@ function log.status(state, source, ...)
     if #log.statuses > log.max_statuses then
         table.remove(log.statuses, 1)
     end
+end
+
+--- The lines in the ring buffer, oldest first: {ms, level, source, text}.
+function log.ring()
+    local copy = {}
+    for i, entry in ipairs(ring) do
+        copy[i] = entry
+    end
+    return copy
+end
+
+--- Empties the ring buffer. The log file keeps everything.
+function log.clearRing()
+    ring = {}
 end
 
 --- Removes and returns the queued status lines, oldest first.
