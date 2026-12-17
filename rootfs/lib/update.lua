@@ -46,10 +46,11 @@ local update = {
 }
 
 -- This computer's own settings: never sent, copied, replaced or removed.
-local LOCAL = {["/etc/hostname"] = true}
+local LOCAL = {["/etc/hostname"] = true, ["/etc/conveyor.conf"] = true}
 local LOCAL_DIRS = {"/etc/systemd"} -- and everything in them
 
---- True for this computer's own settings (/etc/hostname, /etc/systemd).
+--- True for this computer's own settings (/etc/hostname, the splitter and
+--- merger rules in /etc/conveyor.conf, /etc/systemd).
 function update.isLocalSetting(path)
     if LOCAL[path] then
         return true

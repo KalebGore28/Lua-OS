@@ -20,6 +20,7 @@
 --       probe = function(dev) end,         -- a device was found; return false, err to refuse it
 --       remove = function(dev) end,        -- the device is gone
 --       event = function(dev, name, ...) end,  -- optional: an event the device sent
+--       tick = function(dev) end,         -- optional: called about once a second
 --   }
 --
 -- A device (`dev`) is a table:
@@ -234,6 +235,16 @@ function devices.scan(self, force)
     for _, found in ipairs(present) do
         if not indexOf(self.list, found.object) then
             attach(self, found)
+        end
+    end
+
+    -- Drivers that do some work regularly (like routing items).
+    for _, dev in ipairs(self.list) do
+        if dev.driver and dev.driver.tick then
+            local ok, err = pcall(dev.driver.tick, dev)
+            if not ok then
+                log.warn("devices", "Driver ", dev.driver.name, " failed its tick for ", dev.name, ": ", err)
+            end
         end
     end
 end
