@@ -4,9 +4,10 @@
 -- Netcat, like OpenBSD's nc (Arch's openbsd-netcat).
 --
 -- Lines you type are sent when you press Enter; what arrives is printed.
--- Ctrl+D on an empty line closes the connection, Ctrl+C stops nc. With -d
--- it doesn't read the keyboard, so it can run in the background:
--- nc -dl 1234 &
+-- Ctrl+D on an empty line ends input: nothing more is sent, but what arrives
+-- is still printed until the other side closes (-N closes at once instead).
+-- Ctrl+C stops nc. With -d it doesn't read the keyboard, so it can run in
+-- the background (nc -dl 1234 &) or as a service.
 --
 -- Without -u it makes a TCP connection (see lib/socket.lua): a port nothing
 -- listens on is refused, lost messages are sent again, and either side
@@ -19,8 +20,8 @@ local network = require("network")
 local socket = require("socket")
 
 local nc = command("nc", "Read and write data across the network.",
-    "Connect: nc HOST PORT. Listen: nc -l PORT. Type lines to send them; Ctrl+D on an empty line closes the " ..
-    "connection. HOST is a host name, a name from /etc/hosts or a card address.")
+    "Connect: nc HOST PORT. Listen: nc -l PORT. Type lines to send them. Ctrl+D on an empty line stops sending; " ..
+    "with -N it also closes the connection. Ctrl+C stops nc. HOST is a host name, a name from /etc/hosts or a card address.")
 nc:argument("destination", "The computer to connect to (with -l: the port)."):args("?")
 nc:argument("port", "The port to connect to."):args("?")
 nc:flag("-l --listen", "Listen for an incoming connection instead of connecting.")
@@ -28,6 +29,7 @@ nc:flag("-k --keep-open", "With -l: after a connection ends, wait for another.")
 nc:flag("-u --udp", "Use UDP (FicsIt-Networks' own ports) instead of TCP.")
 nc:flag("-v --verbose", "Say what is happening.")
 nc:flag("-z --zero", "Only check that something listens on PORT, send nothing.")
+nc:flag("-N", "Close the connection when input ends (Ctrl+D).")
 nc:flag("-d --no-stdin", "Don't read from the keyboard: only print what arrives. Use it to run nc in the background (&).")
 nc:option("-p --source-port", "With -l: the port to listen on."):argname("<port>")
 nc:option("-w --timeout", "Give up connecting after TIMEOUT seconds (default 10)."):argname("<timeout>"):convert(
@@ -64,6 +66,7 @@ end
 --- either side closes it, then closes it. Returns an exit status, or nil.
 local function chat(shell, opts, conn)
     local partial, status = "", nil
+    local input_done = opts.no_stdin
     while true do
         local data = conn:receive()
         if data then
@@ -73,7 +76,7 @@ local function chat(shell, opts, conn)
             break
         end
         local line, eof
-        if not opts.no_stdin then
+        if not input_done then
             line, eof = shell.readLine()
         end
         while line do
@@ -85,7 +88,12 @@ local function chat(shell, opts, conn)
             line, eof = shell.readLine()
         end
         if eof then
-            break
+            -- End of input: like OpenBSD nc, keep printing what arrives
+            -- until the other side closes, unless -N.
+            if opts.N then
+                break
+            end
+            input_done = true
         end
         if not shell.tick() then
             status = command.INTERRUPTED
@@ -116,6 +124,7 @@ end
 --- UDP: sends typed lines to `peer` (once known) and prints what arrives.
 --- When listening, the first computer to send becomes the peer.
 local function udpChat(shell, opts, sock, peer, port)
+    local input_done = opts.no_stdin
     if peer then
         sock:connect(peer)
     end
@@ -136,7 +145,7 @@ local function udpChat(shell, opts, sock, peer, port)
             message = sock:receive()
         end
         local line, eof
-        if not opts.no_stdin then
+        if not input_done then
             line, eof = shell.readLine()
         end
         while line do
@@ -149,7 +158,10 @@ local function udpChat(shell, opts, sock, peer, port)
             line, eof = shell.readLine()
         end
         if eof then
-            return
+            if opts.N then
+                return
+            end
+            input_done = true
         end
         if not shell.tick() then
             return command.INTERRUPTED

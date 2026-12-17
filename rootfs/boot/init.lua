@@ -7,10 +7,14 @@ local gpuLib = require("gpu")
 local eventLib = require("events")
 local socketLib = require("socket")
 local powerLib = require("power")
+local services = require("services")
 
 -- Process Lib
 local processLib = require("process")
 local log = require("log")
+
+-- Enabled services first, like systemd starts them before the login prompt.
+services:startEnabled()
 
 local shell_func = filesystem.doFile("/bin/sh.lua")
 local _, shell = processLib.create("shell", shell_func)
@@ -43,6 +47,7 @@ local function main_loop()
 
         devices:scan()
         processLib:handle(processes)
+        services:tick() -- background services (see lib/services.lua)
         socketLib:tick() -- TCP timers, and segments to this computer
         gpuLib:buffer_flush()
         log.flush()

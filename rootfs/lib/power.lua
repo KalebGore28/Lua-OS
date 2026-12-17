@@ -53,6 +53,11 @@ function power.tick(self)
     local reboot = p.action == "reboot"
     if p.stage == 0 then
         p.stage = 1
+        -- Stop services first, as systemd does before the network goes.
+        local has_services, services = pcall(require, "services")
+        if has_services then
+            services:stopAll()
+        end
         -- Close every socket, as the kernel does when processes are killed.
         local ok, socket = pcall(require, "socket")
         if ok then
