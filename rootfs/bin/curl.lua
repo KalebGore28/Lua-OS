@@ -280,7 +280,7 @@ function curl.run(opts, shell)
     if not opts.head then
         if output then
             local path = shell.resolve(output)
-            local f = filesystem.open(path, "w")
+            local f = filesystem.open(path, "wb")
             if not f then
                 return fail(23, "Failure writing output to destination: " .. output)
             end

@@ -70,14 +70,16 @@ local function path(name)
 end
 
 -- Copies latest.log to previous.log. Uses only open/read/write so it
--- behaves the same on every FIN filesystem.
+-- behaves the same on every FIN filesystem. Every file Lua-OS writes is
+-- opened in binary mode ("b"): in text mode FicsIt-Networks (on Windows)
+-- writes each "\n" as "\r\n".
 local function rotate()
     local src = path(log.file)
     if not filesystem.exists(src) then
         return
     end
-    local input = filesystem.open(src, "r")
-    local output = filesystem.open(path(log.previous), "w")
+    local input = filesystem.open(src, "rb")
+    local output = filesystem.open(path(log.previous), "wb")
     if input and output then
         while true do
             local chunk = input:read(4096)
@@ -89,7 +91,7 @@ local function rotate()
     end
     if input then input:close() end
     if output then output:close() end
-    local clear = filesystem.open(src, "w")
+    local clear = filesystem.open(src, "wb")
     if clear then clear:close() end
 end
 
@@ -137,7 +139,7 @@ function log.flush()
     if not log.started then
         log.start()
     end
-    local file = filesystem.open(path(log.file), "a")
+    local file = filesystem.open(path(log.file), "ab")
     if file then
         file:write(concat(log.buffer, "\n"), "\n")
         file:close()

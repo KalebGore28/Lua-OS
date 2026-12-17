@@ -163,7 +163,7 @@ function update.writeDb(root, manifest)
     for i, entry in ipairs(manifest) do
         lines[i] = entry.path
     end
-    local ok, f = pcall(filesystem.open, root .. update.DB, "w")
+    local ok, f = pcall(filesystem.open, root .. update.DB, "wb")
     if not ok or not f then
         return false
     end

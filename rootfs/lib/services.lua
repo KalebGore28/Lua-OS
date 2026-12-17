@@ -459,7 +459,7 @@ function services.enable(self, name)
         end
     end
     local target = services.WANTS_DIR .. "/" .. unit.name
-    local ok, f = pcall(filesystem.open, target, "w")
+    local ok, f = pcall(filesystem.open, target, "wb")
     if not ok or not f then
         return false, "Could not write " .. target
     end

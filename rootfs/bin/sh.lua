@@ -1075,7 +1075,8 @@ return function(process)
             return nil, names[1] .. ": Is a directory"
         end
         -- "a" may not create a file, so a new file is opened with "w".
-        local mode = redirect.append and filesystem.isFile(path) and "a" or "w"
+        -- Binary mode ("b"): text mode would write each "\n" as "\r\n".
+        local mode = redirect.append and filesystem.isFile(path) and "ab" or "wb"
         local ok, f = pcall(filesystem.open, path, mode)
         if not ok or not f then
             return nil, names[1] .. ": No such file or directory"

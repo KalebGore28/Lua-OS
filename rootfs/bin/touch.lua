@@ -27,7 +27,7 @@ function touch.run(opts, shell)
             -- "w" only for a file that doesn't exist: it would empty one that does.
             local ok, f = false, nil
             if filesystem.isDir(parent) then
-                ok, f = pcall(filesystem.open, path, "w")
+                ok, f = pcall(filesystem.open, path, "wb")
             end
             if ok and f then
                 f:close()

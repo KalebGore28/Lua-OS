@@ -110,7 +110,7 @@ end
 local function sameStorage(mount)
     local name = ".luaos-install-" .. tostring(computer.millis()) .. "-" .. tostring(math.random(100000, 999999))
     local here = "/tmp/" .. name
-    local ok, f = pcall(filesystem.open, here, "w")
+    local ok, f = pcall(filesystem.open, here, "wb")
     if not ok or not f then
         return false
     end
@@ -301,7 +301,7 @@ function install.run(opts, shell)
         return stop("stopped while copying: " .. dev.name .. " is incomplete")
     end
     if name then
-        local ok, f = pcall(filesystem.open, files.join(target, "etc/hostname"), "w")
+        local ok, f = pcall(filesystem.open, files.join(target, "etc/hostname"), "wb")
         if ok and f and pcall(f.write, f, name .. "\n") then
             pcall(f.close, f)
         else

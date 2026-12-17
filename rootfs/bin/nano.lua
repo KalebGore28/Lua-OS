@@ -328,7 +328,7 @@ function nano.run(opts, shell)
     local function save(target)
         local data = concat(ed.lines, "\n") .. "\n"
         local ok, err = pcall(function()
-            local file = filesystem.open(target, "w")
+            local file = filesystem.open(target, "wb") -- binary: keep "\n" as it is
             file:write(data)
             file:close()
         end)
