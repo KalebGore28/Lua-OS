@@ -45,9 +45,10 @@ function files.list(path)
     return children
 end
 
---- Reads a whole file, or up to `max` bytes of it. Nil if it isn't a file
---- or can't be read. (FicsIt-Networks opens a missing file without an
---- error; the read is what fails, with "filestream not open".)
+--- Reads a whole file, or up to `max` bytes of it, exactly as it is on the
+--- drive (binary mode: text mode would turn "\r\n" into "\n"). Nil if it
+--- isn't a file or can't be read. (FicsIt-Networks opens a missing file
+--- without an error; the read is what fails, with "filestream not open".)
 ---@param path string
 ---@param max number|nil
 ---@return string|nil
@@ -56,7 +57,7 @@ function files.read(path, max)
         return nil
     end
     local ok, text = pcall(function()
-        local f = filesystem.open(path, "r")
+        local f = filesystem.open(path, "rb")
         local parts, size = {}, 0
         while not max or size < max do
             local chunk = f:read(max and math.min(4096, max - size) or 4096)

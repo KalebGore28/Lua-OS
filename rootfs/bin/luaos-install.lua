@@ -6,7 +6,8 @@
 --   1. pick a drive that isn't the one running now, and show what is on it;
 --   2. ask for the new computer's hostname;
 --   3. after you confirm, erase the drive;
---   4. copy /bin /boot /etc /lib /usr (not this computer's /etc/hostname),
+--   4. copy /bin /boot /etc /lib /usr (not this computer's own /etc/hostname
+--      and /etc/systemd),
 --      make empty /mnt /root /tmp /var/log, and write the new hostname;
 --   5. check the copy, then offer to make this computer always boot from its
 --      own drive (two drives with Lua-OS are in it now), by rewriting the
@@ -19,10 +20,10 @@ local devices = require("devices")
 local files = require("files")
 local release = require("release")
 local hostnames = require("hostname")
+local update = require("update")
 
 local SYSTEM = {"/bin", "/boot", "/etc", "/lib", "/usr"}
-local EMPTY = {"mnt", "root", "tmp", "var", "var/log"}
-local NOT_COPIED = {["/etc/hostname"] = true} -- this computer's own
+local EMPTY = {"mnt", "root", "tmp", "var", "var/log", "var/lib", "var/lib/luaos"}
 
 local install = command("luaos-install", "Install Lua-OS on another drive.",
     "DRIVE is a name from lsblk (sdb), the start of its UUID, or where it is mounted (/mnt/03F7F). " ..
@@ -62,6 +63,9 @@ end
 
 --- Number of files under `path` (a folder or a file).
 local function countFiles(path)
+    if update.isLocal(path) then
+        return 0 -- this computer's own (see lib/update.lua): not copied
+    end
     if not filesystem.isDir(path) then
         return filesystem.isFile(path) and 1 or 0
     end
@@ -264,7 +268,7 @@ function install.run(opts, shell)
             shell.print("luaos-install: " .. message)
         end,
         before = function(src_name)
-            return not NOT_COPIED[src_name]
+            return not update.isLocal(src_name)
         end,
         after = function(_, _, is_dir)
             if not is_dir then
@@ -306,16 +310,23 @@ function install.run(opts, shell)
     end
 
     -- 5. Check.
-    for path in pairs(NOT_COPIED) do
-        if filesystem.isFile(path) then
-            expected = expected - 1
-        end
-    end
     local installed = release.read(target)
     if errors > 0 or copied ~= expected or not installed or not filesystem.isFile(files.join(target, "boot/run.lua")) then
         shell.print("luaos-install: the copy is incomplete (" .. copied .. " of " .. expected .. " files, " .. errors ..
                         " errors). Run luaos-install again.")
         return command.FAILURE
+    end
+    -- The list of installed files, so luaos-update knows what it may remove,
+    -- and the settings files as shipped, so it knows which you edit later.
+    local manifest = update.manifest(target)
+    update.writeDb(target, manifest)
+    for _, entry in ipairs(manifest) do
+        if update.isConfig(entry.path) then
+            local data = files.read(target .. entry.path)
+            if data and not update.saveOriginal(target, entry.path, data, tick) then
+                hooks.error("cannot save the original of " .. entry.path)
+            end
+        end
     end
     shell.print("Installed " .. osName(installed) .. " on " .. dev.name .. ": " .. copied .. " files.")
 

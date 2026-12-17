@@ -277,7 +277,7 @@ function systemctl.run(opts, shell)
                 fail("No files found for " .. name .. ".")
             else
                 shell.print("# " .. path)
-                shell.print((text:gsub("\n$", "")))
+                shell.print((text:gsub("\r\n", "\n"):gsub("\n$", "")))
             end
         end
 

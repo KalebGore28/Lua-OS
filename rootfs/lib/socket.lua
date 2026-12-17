@@ -461,6 +461,14 @@ function Connection.send(self, data)
     return true
 end
 
+--- How many more bytes send() can queue now (0 when the buffer is full).
+function Connection.writable(self)
+    if not self:canSend() then
+        return 0
+    end
+    return math.max(0, socket.BUFFER - #self.sendbuf)
+end
+
 --- Everything that has arrived and not been read, or nil.
 function Connection.receive(self)
     if self.recv_bytes == 0 then
