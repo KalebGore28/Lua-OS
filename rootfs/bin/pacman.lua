@@ -598,6 +598,10 @@ local function syncOp(o, shell)
         if not e then
             if neededBy then
                 shell.eprint(("error: unable to satisfy dependency '%s' required by %s"):format(name, neededBy))
+            elseif filesystem.isFile("/bin/" .. name .. ".lua") and not pkg.owners("/")["/bin/" .. name .. ".lua"] then
+                -- Drivers and hardware commands ship with Lua-OS (see lib/pkg.lua).
+                shell.eprint("error: " .. name .. " is part of the base system: it is already installed (/bin/" .. name ..
+                                 ".lua)")
             else
                 shell.eprint("error: target not found: " .. name)
             end

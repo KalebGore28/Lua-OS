@@ -1,6 +1,8 @@
 -- lib/pkg.lua
 -- Packages, like Arch's: programs that aren't part of the base system, which
--- each computer installs if it wants them (bin/pacman.lua).
+-- each computer installs if it wants them (bin/pacman.lua). Drivers and the
+-- commands that operate hardware always ship with the base system (as on
+-- Ubuntu); packages are the tools built on top of them.
 --
 -- A package is a folder in /srv/pkg on a computer that shares updates (the
 -- luaos-updated service): a PKGINFO file, and the package's files where they
@@ -190,6 +192,38 @@ end
 function pkg.forget(name, tick)
     local _, stopped = files.removeTree(pkg.DB .. "/" .. name, tick)
     return not stopped
+end
+
+--- Gives files to the base system: when a new build ships a file a
+--- package installed (the package moved into base), the package no longer
+--- owns it. A package left with no files is forgotten. Returns the names
+--- of the packages that were forgotten.
+function pkg.disown(paths, tick, root)
+    local taken = {}
+    for _, path in ipairs(paths) do
+        taken[path] = true
+    end
+    local gone = {}
+    for name, info in pairs(pkg.installed(root)) do
+        local kept, changed = {}, false
+        for _, path in ipairs(pkg.fileList(name, root)) do
+            if taken[path] then
+                changed = true
+            else
+                insert(kept, path)
+            end
+        end
+        if changed then
+            if #kept == 0 then
+                pkg.forget(name, tick)
+                insert(gone, name)
+            else
+                writeFile(rootOf(root) .. pkg.DB .. "/" .. name .. "/files", concat(kept, "\n") .. "\n", tick)
+            end
+        end
+    end
+    table.sort(gone)
+    return gone
 end
 
 --- A settings file as package `name` shipped it (to tell if you edited it).

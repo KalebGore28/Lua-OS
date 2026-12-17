@@ -1,5 +1,5 @@
-"""Synthesizes the sound effects and the song in the ogg123 package
-(rootfs/srv/pkg/ogg123/usr/share/sounds). Everything is generated from
+"""Synthesizes the sound effects and the song that ship with Lua-OS
+(rootfs/usr/share/sounds, the game's Sounds folder on the dev computer). Everything is generated from
 scratch (oscillators, noise, envelopes), so nothing in it is anyone else's.
 
     python3 dev/sounds/make_sounds.py              # every sound
@@ -7,8 +7,8 @@ scratch (oscillators, noise, envelopes), so nothing in it is anyone else's.
 
 Needs ffmpeg (brew install ffmpeg) to turn the WAVs into Ogg Vorbis, the
 only format a Speaker Pole plays. Plain Python otherwise. After changing
-sounds, raise pkgver in rootfs/srv/pkg/ogg123/PKGINFO so other computers
-get them with pacman -Syu.
+sounds, raise BUILD_ID in rootfs/etc/os-release so other computers get them
+with luaos-update.
 
 To add a sound: write a function that returns samples (see the ones below),
 add it to `makers` at the bottom and to LOUDNESS, and run the script."""
@@ -23,7 +23,7 @@ from array import array
 
 RATE = 44100
 HERE = os.path.dirname(os.path.abspath(__file__))
-SOUNDS = os.path.join(HERE, "..", "..", "rootfs", "srv", "pkg", "ogg123", "usr", "share", "sounds")
+SOUNDS = os.path.join(HERE, "..", "..", "rootfs", "usr", "share", "sounds")
 OUT = tempfile.mkdtemp(prefix="luaos-sounds-")
 random.seed(28)
 

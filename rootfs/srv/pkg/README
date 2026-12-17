@@ -1,5 +1,12 @@
 Packages this computer shares with the network (lib/pkg.lua, bin/pacman.lua).
 
+What is a package and what ships with Lua-OS: like Ubuntu, every driver
+and every command that operates a piece of hardware (indicator, router,
+ogg123 and its sounds, lshw...) is part of the base system, so the game's
+buildings work out of the box. Packages are the tools built on top of
+them (nc, and tools that watch or run the factory), installed with pacman
+when a computer wants them.
+
 Each folder is one package: a PKGINFO file, and the package's files where
 they are installed (NAME/bin/NAME.lua becomes /bin/NAME.lua). PKGINFO:
 

@@ -19,5 +19,3 @@
 /rootfs/var/lib/*
 /rootfs/var/cache/*
 /rootfs/bin/nc.lua
-/rootfs/bin/ogg123.lua
-/rootfs/usr/share/sounds/

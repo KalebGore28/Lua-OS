@@ -304,6 +304,8 @@ local function run(opts, shell)
     end
     shell.print(":: Downloading " .. #manifest .. " files...")
     local changes = {} -- {path, target, kind = "M"|"A"|"N"}
+    local owners = pkg.owners("/") -- files that packages installed
+    local takeovers = {} -- of those, the ones the new build ships
     local originals = {} -- settings files as the new build ships them
     for i, entry in ipairs(manifest) do
         conn:send("GET " .. entry.path .. "\n")
@@ -313,8 +315,12 @@ local function run(opts, shell)
         end
         local current = files.read(entry.path)
         local change
-        if update.isLocal(entry.path) then
-            current = data -- a package's file here (see lib/pkg.lua): pacman looks after it
+        if update.isLocalSetting(entry.path) then
+            current = data -- this computer's own settings: never replaced
+        elseif owners[entry.path] then
+            -- A package's file here, now part of the base system (the
+            -- package moved into base): the base takes it over.
+            takeovers[#takeovers + 1] = entry.path
         end
         if update.isConfig(entry.path) then
             -- Settings: pacman's rules (see update.configChange).
@@ -364,6 +370,15 @@ local function run(opts, shell)
     end
 
     -- 4. Show and confirm.
+    --- Packages whose files the new build now ships: pacman lets them go.
+    local function handOver()
+        if #takeovers == 0 then
+            return
+        end
+        for _, name in ipairs(pkg.disown(takeovers, tick)) do
+            shell.print(":: " .. name .. " is part of the base system now (pacman no longer lists it)")
+        end
+    end
     local function saveOriginals()
         for path, data in pairs(originals) do
             update.saveOriginal("/", path, data, tick)
@@ -371,6 +386,7 @@ local function run(opts, shell)
     end
     if #changes == 0 and #removals == 0 then
         saveOriginals()
+        handOver()
         update.writeDb("/", manifest)
         files.removeTree(update.CACHE, tick)
         shell.print(":: Every file is already the same. Nothing to do.")
@@ -441,6 +457,7 @@ local function run(opts, shell)
         end
     end
     saveOriginals()
+    handOver()
     update.writeDb("/", manifest)
     files.removeTree(update.CACHE, tick)
     shell.print((":: Updated to build %d (%s). Run reboot to finish."):format(build, version))
