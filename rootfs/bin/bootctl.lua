@@ -91,7 +91,7 @@ end
 local function write(shell, code, what)
     local ok, err = bootloader.write(code)
     if not ok then
-        shell.print("bootctl: could not write the EEPROM: " .. tostring(err))
+        shell.eprint("bootctl: could not write the EEPROM: " .. tostring(err))
         return command.FAILURE
     end
     local drive = bootloader.bootDrive(code)
@@ -103,7 +103,7 @@ end
 local function install(shell)
     local shipped = bootloader.shipped()
     if not shipped then
-        shell.print("bootctl: " .. bootloader.SOURCE .. " is missing")
+        shell.eprint("bootctl: " .. bootloader.SOURCE .. " is missing")
         return command.FAILURE
     end
     local root = currentDrive()
@@ -137,16 +137,16 @@ end
 
 local function setDefault(shell, arg)
     if not arg then
-        shell.print("bootctl: set-default needs a drive: sda, the start of its UUID, @current or @any")
+        shell.eprint("bootctl: set-default needs a drive: sda, the start of its UUID, @current or @any")
         return command.USAGE
     end
     local code, err = bootloader.current()
     if not code then
-        shell.print("bootctl: the EEPROM can't be read: " .. tostring(err))
+        shell.eprint("bootctl: the EEPROM can't be read: " .. tostring(err))
         return command.FAILURE
     end
     if not bootloader.isLuaOS(code) or bootloader.bootDrive(code) == nil then
-        shell.print("bootctl: this EEPROM has no boot drive setting; run bootctl install first")
+        shell.eprint("bootctl: this EEPROM has no boot drive setting; run bootctl install first")
         return command.FAILURE
     end
     local uuid
@@ -155,11 +155,11 @@ local function setDefault(shell, arg)
     else
         local dev = arg == "@current" and currentDrive() or bootloader.findDrive(arg, shell)
         if not dev then
-            shell.print("bootctl: no drive '" .. arg .. "' (see lsblk)")
+            shell.eprint("bootctl: no drive '" .. arg .. "' (see lsblk)")
             return command.FAILURE
         end
         if not bootloader.hasLuaOS(dev) then
-            shell.print("bootctl: " .. dev.name .. " doesn't have Lua-OS on it")
+            shell.eprint("bootctl: " .. dev.name .. " doesn't have Lua-OS on it")
             return command.FAILURE
         end
         uuid = tostring(dev.object)
@@ -182,8 +182,8 @@ function bootctl.run(opts, shell)
     elseif verb == "set-default" then
         return setDefault(shell, opts.drive)
     end
-    shell.print("bootctl: unknown command '" .. verb .. "'")
-    shell.print("Try 'bootctl --help' for more information.")
+    shell.eprint("bootctl: unknown command '" .. verb .. "'")
+    shell.eprint("Try 'bootctl --help' for more information.")
     return command.USAGE
 end
 

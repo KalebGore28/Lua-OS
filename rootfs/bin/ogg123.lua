@@ -44,7 +44,7 @@ end
 function ogg123.run(opts, shell)
     local card = sound:getCard(opts.device)
     if not card then
-        shell.print("ogg123: " .. (opts.device and "no speaker named " .. opts.device or "no speaker found"))
+        shell.eprint("ogg123: " .. (opts.device and "no speaker named " .. opts.device or "no speaker found"))
         return command.FAILURE
     end
 
@@ -53,8 +53,8 @@ function ogg123.run(opts, shell)
         return
     end
     if not opts.file then
-        shell.print("ogg123: no file given")
-        shell.print("Try 'ogg123 --help' for more information.")
+        shell.eprint("ogg123: no file given")
+        shell.eprint("Try 'ogg123 --help' for more information.")
         return command.USAGE
     end
 
@@ -66,7 +66,7 @@ function ogg123.run(opts, shell)
     end
     local name, err = soundName(path)
     if not name then
-        shell.print("ogg123: " .. opts.file .. ": " .. err)
+        shell.eprint("ogg123: " .. opts.file .. ": " .. err)
         return command.FAILURE
     end
 
@@ -89,7 +89,7 @@ function ogg123.run(opts, shell)
         end
         if not card.started and computer.millis() - since > START_TIMEOUT * 1000 then
             sound:stop(card)
-            shell.print("ogg123: the speaker didn't start playing " .. name ..
+            shell.eprint("ogg123: the speaker didn't start playing " .. name ..
                 ". Is the file in the game's Computers/Sounds folder?")
             return command.FAILURE
         end

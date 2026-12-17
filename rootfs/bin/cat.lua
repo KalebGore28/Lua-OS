@@ -56,15 +56,15 @@ function cat.run(opts, shell)
             local path = shell.resolve(name)
             local text
             if filesystem.isDir(path) then
-                shell.print("cat: " .. name .. ": Is a directory")
+                shell.eprint("cat: " .. name .. ": Is a directory")
                 status = command.FAILURE
             elseif not filesystem.isFile(path) then
-                shell.print("cat: " .. name .. ": No such file or directory")
+                shell.eprint("cat: " .. name .. ": No such file or directory")
                 status = command.FAILURE
             else
                 text = readFile(path)
                 if not text then
-                    shell.print("cat: " .. name .. ": Permission denied")
+                    shell.eprint("cat: " .. name .. ": Permission denied")
                     status = command.FAILURE
                 end
             end

@@ -126,7 +126,7 @@ function install.run(opts, shell)
     end
 
     local function stop(message)
-        shell.print("luaos-install: " .. (cancelled and "cancelled" or message))
+        shell.eprint("luaos-install: " .. (cancelled and "cancelled" or message))
         return cancelled and command.INTERRUPTED or command.FAILURE
     end
 
@@ -239,7 +239,7 @@ function install.run(opts, shell)
         tick = tick,
         error = function(message)
             errors = errors + 1
-            shell.print("luaos-install: " .. message)
+            shell.eprint("luaos-install: " .. message)
         end,
         before = function(src_name)
             return not update.isLocal(src_name)
@@ -286,7 +286,7 @@ function install.run(opts, shell)
     -- 5. Check.
     local installed = release.read(target)
     if errors > 0 or copied ~= expected or not installed or not filesystem.isFile(files.join(target, "boot/run.lua")) then
-        shell.print("luaos-install: the copy is incomplete (" .. copied .. " of " .. expected .. " files, " .. errors ..
+        shell.eprint("luaos-install: the copy is incomplete (" .. copied .. " of " .. expected .. " files, " .. errors ..
                         " errors). Run luaos-install again.")
         return command.FAILURE
     end
@@ -319,7 +319,7 @@ function install.run(opts, shell)
             if ok_set then
                 shell.print("The EEPROM now boots " .. root.name .. " (" .. uuid:sub(1, 8) .. ") first.")
             else
-                shell.print("luaos-install: could not write the EEPROM: " .. tostring(err))
+                shell.eprint("luaos-install: could not write the EEPROM: " .. tostring(err))
             end
         end
     end

@@ -63,8 +63,8 @@ function grep.run(opts, shell)
     else
         local first = table.remove(args, 1)
         if not first then
-            shell.print("Usage: grep [OPTION]... PATTERNS [FILE]...")
-            shell.print("Try 'grep --help' for more information.")
+            shell.eprint("Usage: grep [OPTION]... PATTERNS [FILE]...")
+            shell.eprint("Try 'grep --help' for more information.")
             return 2
         end
         for p in (first .. "\n"):gmatch("(.-)\n") do
@@ -80,14 +80,14 @@ function grep.run(opts, shell)
         line = opts.line_regexp
     })
     if not ok then
-        shell.print("grep: " .. tostring(matcher))
+        shell.eprint("grep: " .. tostring(matcher))
         return 2
     end
 
     local color_when = opts.color and (opts.color[1] or "auto") or "auto"
     if color_when ~= "always" and color_when ~= "never" and color_when ~= "auto" then
-        shell.print("grep: invalid argument '" .. color_when .. "' for '--color'")
-        shell.print("Valid arguments are: 'always', 'never', 'auto'")
+        shell.eprint("grep: invalid argument '" .. color_when .. "' for '--color'")
+        shell.eprint("Valid arguments are: 'always', 'never', 'auto'")
         return 2
     end
     local color = color_when == "always" or (color_when == "auto" and shell.isatty())
@@ -101,7 +101,7 @@ function grep.run(opts, shell)
     local function problem(message)
         errors = true
         if not opts.no_messages then
-            shell.print("grep: " .. message)
+            shell.eprint("grep: " .. message)
         end
     end
     if opts.recursive then
@@ -183,7 +183,7 @@ function grep.run(opts, shell)
                     end
                     if binary then
                         if not opts.count then
-                            shell.print("grep: " .. label .. ": binary file matches")
+                            shell.eprint("grep: " .. label .. ": binary file matches")
                             break
                         end
                     elseif not opts.count then

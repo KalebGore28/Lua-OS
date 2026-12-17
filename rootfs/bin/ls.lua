@@ -101,7 +101,7 @@ function ls.run(opts, shell)
     for _, target in ipairs(targets) do
         local full = shell.resolve(target)
         if not filesystem.exists(full) then
-            shell.print("ls: cannot access '" .. target .. "': No such file or directory")
+            shell.eprint("ls: cannot access '" .. target .. "': No such file or directory")
             status = 2
         elseif filesystem.isDir(full) then
             insert(dirs, {name = target, path = full})

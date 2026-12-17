@@ -21,12 +21,12 @@ cp:flag("-v --verbose", "Name each file as it is copied.")
 function cp.run(opts, shell)
     local args = opts.file
     if #args == 0 then
-        shell.print("cp: missing file operand")
-        shell.print("Try 'cp --help' for more information.")
+        shell.eprint("cp: missing file operand")
+        shell.eprint("Try 'cp --help' for more information.")
         return command.FAILURE
     elseif #args == 1 then
-        shell.print("cp: missing destination file operand after '" .. args[1] .. "'")
-        shell.print("Try 'cp --help' for more information.")
+        shell.eprint("cp: missing destination file operand after '" .. args[1] .. "'")
+        shell.eprint("Try 'cp --help' for more information.")
         return command.FAILURE
     end
     local recursive = opts.recursive or opts.archive
@@ -35,13 +35,13 @@ function cp.run(opts, shell)
     local target = shell.resolve(target_name)
     local into = filesystem.isDir(target)
     if #args > 2 and not into then
-        shell.print("cp: target '" .. target_name .. "' is not a directory")
+        shell.eprint("cp: target '" .. target_name .. "' is not a directory")
         return command.FAILURE
     end
 
     local status = 0
     local function fail(message)
-        shell.print("cp: " .. message)
+        shell.eprint("cp: " .. message)
         status = command.FAILURE
     end
     local hooks = {

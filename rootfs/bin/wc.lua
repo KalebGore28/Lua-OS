@@ -42,7 +42,7 @@ function wc.run(opts, shell)
     for _, name in ipairs(names) do
         local reader, err = input.open(shell, name)
         if not reader then
-            shell.print("wc: " .. err)
+            shell.eprint("wc: " .. err)
             status = command.FAILURE
         else
             local counts = {lines = 0, words = 0, chars = 0, bytes = 0, longest = 0}

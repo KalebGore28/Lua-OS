@@ -33,8 +33,8 @@ function rm.run(opts, shell)
         if opts.force then
             return
         end
-        shell.print("rm: missing operand")
-        shell.print("Try 'rm --help' for more information.")
+        shell.eprint("rm: missing operand")
+        shell.eprint("Try 'rm --help' for more information.")
         return command.FAILURE
     end
     local status = 0
@@ -57,7 +57,7 @@ function rm.run(opts, shell)
         if stopped then
             return
         end
-        shell.print("rm: cannot remove '" .. name .. "': " .. why)
+        shell.eprint("rm: cannot remove '" .. name .. "': " .. why)
         status = command.FAILURE
     end
 
@@ -126,10 +126,10 @@ function rm.run(opts, shell)
         local last = name:gsub("/+$", ""):match("([^/]*)$")
         local path = shell.resolve(name)
         if path == "/" then
-            shell.print("rm: it is dangerous to operate on '/': refusing")
+            shell.eprint("rm: it is dangerous to operate on '/': refusing")
             status = command.FAILURE
         elseif last == "." or last == ".." then
-            shell.print("rm: refusing to remove '.' or '..' directory: skipping '" .. name .. "'")
+            shell.eprint("rm: refusing to remove '.' or '..' directory: skipping '" .. name .. "'")
             status = command.FAILURE
         else
             remove(name, path)

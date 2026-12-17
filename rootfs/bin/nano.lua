@@ -112,7 +112,7 @@ function nano.run(opts, shell)
     local tabsize = math.max(1, math.floor(opts.tabsize or 8))
     local path = opts.file and shell.resolve(opts.file) or nil
     if path and filesystem.isDir(path) then
-        shell.print("nano: " .. opts.file .. ": Is a directory")
+        shell.eprint("nano: " .. opts.file .. ": Is a directory")
         return command.FAILURE
     end
 
@@ -129,7 +129,7 @@ function nano.run(opts, shell)
     if path and filesystem.isFile(path) then
         local lines, err = readLines(path)
         if not lines then
-            shell.print("nano: " .. opts.file .. ": " .. err)
+            shell.eprint("nano: " .. opts.file .. ": " .. err)
             return command.FAILURE
         end
         ed.lines = #lines > 0 and lines or {""}

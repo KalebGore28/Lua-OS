@@ -19,12 +19,12 @@ mv:flag("-v --verbose", "Name each file as it is moved.")
 function mv.run(opts, shell)
     local args = opts.file
     if #args == 0 then
-        shell.print("mv: missing file operand")
-        shell.print("Try 'mv --help' for more information.")
+        shell.eprint("mv: missing file operand")
+        shell.eprint("Try 'mv --help' for more information.")
         return command.FAILURE
     elseif #args == 1 then
-        shell.print("mv: missing destination file operand after '" .. args[1] .. "'")
-        shell.print("Try 'mv --help' for more information.")
+        shell.eprint("mv: missing destination file operand after '" .. args[1] .. "'")
+        shell.eprint("Try 'mv --help' for more information.")
         return command.FAILURE
     end
     local interactive = opts.interactive and not opts.force
@@ -32,13 +32,13 @@ function mv.run(opts, shell)
     local target = shell.resolve(target_name)
     local into = filesystem.isDir(target)
     if #args > 2 and not into then
-        shell.print("mv: target '" .. target_name .. "' is not a directory")
+        shell.eprint("mv: target '" .. target_name .. "' is not a directory")
         return command.FAILURE
     end
 
     local status = 0
     local function fail(message)
-        shell.print("mv: " .. message)
+        shell.eprint("mv: " .. message)
         status = command.FAILURE
     end
 

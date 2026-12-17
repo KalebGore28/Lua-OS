@@ -31,7 +31,7 @@ function dmesg.run(opts, shell)
         wanted = {}
         for name in opts.level:gmatch("[^,]+") do
             if not KNOWN[name] then
-                shell.print("dmesg: unknown level '" .. name .. "'")
+                shell.eprint("dmesg: unknown level '" .. name .. "'")
                 return command.FAILURE
             end
             wanted[name] = true

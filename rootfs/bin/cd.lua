@@ -15,13 +15,13 @@ function cd.run(opts, shell)
     if dir == nil then
         dir = shell.env.HOME
         if not dir then
-            shell.print("cd: HOME not set")
+            shell.eprint("cd: HOME not set")
             return 1
         end
     elseif dir == "-" then
         dir = shell.env.OLDPWD
         if not dir then
-            shell.print("cd: OLDPWD not set")
+            shell.eprint("cd: OLDPWD not set")
             return 1
         end
         announce = true
@@ -32,7 +32,7 @@ function cd.run(opts, shell)
 
     local ok, err = shell.setCwd(dir)
     if not ok then
-        shell.print("cd: " .. dir .. ": " .. err)
+        shell.eprint("cd: " .. dir .. ": " .. err)
         return 1
     end
     if announce then

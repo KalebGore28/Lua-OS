@@ -12,8 +12,8 @@ touch:flag("-c --no-create", "Don't create files that don't exist.")
 
 function touch.run(opts, shell)
     if #opts.file == 0 then
-        shell.print("touch: missing file operand")
-        shell.print("Try 'touch --help' for more information.")
+        shell.eprint("touch: missing file operand")
+        shell.eprint("Try 'touch --help' for more information.")
         return command.FAILURE
     end
     local status = 0
@@ -32,7 +32,7 @@ function touch.run(opts, shell)
             if ok and f then
                 f:close()
             else
-                shell.print("touch: cannot touch '" .. name .. "': " ..
+                shell.eprint("touch: cannot touch '" .. name .. "': " ..
                                 (filesystem.isDir(parent) and "Permission denied" or "No such file or directory"))
                 status = command.FAILURE
             end

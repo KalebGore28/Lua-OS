@@ -96,13 +96,13 @@ end
 local function serve(shell)
     local udp, err = socket.udp(update.PORT)
     if not udp then
-        shell.print("luaos-update: cannot use UDP port " .. update.PORT .. ": " .. tostring(err))
+        shell.eprint("luaos-update: cannot use UDP port " .. update.PORT .. ": " .. tostring(err))
         return command.FAILURE
     end
     local listener, err2 = socket.listen(update.PORT)
     if not listener then
         udp:close()
-        shell.print("luaos-update: cannot listen on TCP port " .. update.PORT .. ": " .. tostring(err2))
+        shell.eprint("luaos-update: cannot listen on TCP port " .. update.PORT .. ": " .. tostring(err2))
         return command.FAILURE
     end
     local info = release.read("/") or {}
@@ -271,7 +271,7 @@ local function run(opts, shell)
         if message == "interrupted" then
             return command.INTERRUPTED
         end
-        shell.print("luaos-update: " .. message)
+        shell.eprint("luaos-update: " .. message)
         return command.FAILURE
     end
 

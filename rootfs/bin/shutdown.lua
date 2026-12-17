@@ -56,7 +56,7 @@ function shutdown.run(opts, shell)
     else
         local m = time:match("^%+?(%d+)$")
         if not m then
-            shell.print("shutdown: Failed to parse time specification: " .. time)
+            shell.eprint("shutdown: Failed to parse time specification: " .. time)
             return command.FAILURE
         end
         delay = tonumber(m) * 60000

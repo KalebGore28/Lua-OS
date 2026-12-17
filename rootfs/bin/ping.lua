@@ -49,15 +49,15 @@ end
 function ping.run(opts, shell)
     local count, interval, timeout = opts.count, opts.interval or 1, opts.timeout or 2
     if count and (count < 1 or count % 1 ~= 0) then
-        shell.print("ping: invalid argument: '" .. tostring(count) .. "': out of range: 1 <= value")
+        shell.eprint("ping: invalid argument: '" .. tostring(count) .. "': out of range: 1 <= value")
         return command.FAILURE
     end
     if interval < 0.2 then
-        shell.print("ping: cannot flood; minimal interval allowed is 200ms")
+        shell.eprint("ping: cannot flood; minimal interval allowed is 200ms")
         return command.FAILURE
     end
     if timeout < 0 then
-        shell.print("ping: bad linger time: " .. tostring(timeout))
+        shell.eprint("ping: bad linger time: " .. tostring(timeout))
         return command.FAILURE
     end
 
@@ -65,7 +65,7 @@ function ping.run(opts, shell)
     if opts.interface then
         card = network:card(opts.interface)
         if not card then
-            shell.print("ping: SO_BINDTODEVICE " .. opts.interface .. ": No such device")
+            shell.eprint("ping: SO_BINDTODEVICE " .. opts.interface .. ": No such device")
             return command.USAGE
         end
     end
@@ -76,12 +76,12 @@ function ping.run(opts, shell)
         if found == "interrupted" then
             return command.INTERRUPTED
         end
-        shell.print("ping: " .. name .. ": " .. found)
+        shell.eprint("ping: " .. name .. ": " .. found)
         return command.USAGE
     end
     card = card or found
     if not card and not network:isLocal(address) and address ~= "localhost" and #network.netcards == 0 then
-        shell.print("ping: connect: Network is unreachable")
+        shell.eprint("ping: connect: Network is unreachable")
         return command.USAGE
     end
 
@@ -101,7 +101,7 @@ function ping.run(opts, shell)
             if ok then
                 outstanding[transmitted] = now
             elseif not opts.quiet then
-                shell.print("ping: sendmsg: " .. tostring(err))
+                shell.eprint("ping: sendmsg: " .. tostring(err))
             end
             last_sent = now
             next_send = math.max(next_send + interval * 1000, now)

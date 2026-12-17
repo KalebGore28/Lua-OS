@@ -24,6 +24,8 @@
 --   -h / --help   prints the help and exits with 0
 --   bad usage     prints "<name>: <problem>" and a hint, exits with 2
 --   errors        anything run() raises is printed, exit status 1
+-- Both go to shell.eprint, the error output (stderr): a command's own error
+-- messages should too, so they stay on the screen when its output is piped.
 
 local argparse = require("argparse")
 
@@ -57,19 +59,21 @@ local function execute(self, args, shell)
         shell.print(self:get_help())
         return command.OK
     end
+    -- Errors go to shell.eprint (stderr) where there is one.
+    local eprint = shell.eprint or shell.print
     local ok, opts = self:pparse(args)
     if not ok then
-        shell.print(name .. ": " .. tostring(opts))
-        shell.print("Try '" .. name .. " --help' for more information.")
+        eprint(name .. ": " .. tostring(opts))
+        eprint("Try '" .. name .. " --help' for more information.")
         return command.USAGE
     end
     if type(self.run) ~= "function" then
-        shell.print(name .. ": has no run function")
+        eprint(name .. ": has no run function")
         return command.FAILURE
     end
     local ran, status = pcall(self.run, opts, shell)
     if not ran then
-        shell.print(name .. ": " .. tostring(status))
+        eprint(name .. ": " .. tostring(status))
         return command.FAILURE
     end
     return tonumber(status) or command.OK

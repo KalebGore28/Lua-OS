@@ -18,7 +18,7 @@ input.acceptCounts(head)
 function head.run(opts, shell)
     local count = tonumber(opts.lines)
     if not count or not tostring(opts.lines):match("^%-?%d+$") then
-        shell.print("head: invalid number of lines: '" .. tostring(opts.lines) .. "'")
+        shell.eprint("head: invalid number of lines: '" .. tostring(opts.lines) .. "'")
         return command.FAILURE
     end
     local names = input.names(opts.file)
@@ -27,7 +27,7 @@ function head.run(opts, shell)
     for index, name in ipairs(names) do
         local reader, err = input.open(shell, name)
         if not reader then
-            shell.print("head: cannot open '" .. name .. "' for reading: " .. err:sub(#name + 3))
+            shell.eprint("head: cannot open '" .. name .. "' for reading: " .. err:sub(#name + 3))
             status = command.FAILURE
         else
             if headers then

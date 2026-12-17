@@ -16,14 +16,14 @@ end
 
 function mkdir.run(opts, shell)
     if #opts.directory == 0 then
-        shell.print("mkdir: missing operand")
-        shell.print("Try 'mkdir --help' for more information.")
+        shell.eprint("mkdir: missing operand")
+        shell.eprint("Try 'mkdir --help' for more information.")
         return command.FAILURE
     end
     local status = 0
     local tick = files.ticker(shell) -- paced, see files.CHANGE_MS
     local function fail(name, why)
-        shell.print("mkdir: cannot create directory '" .. name .. "': " .. why)
+        shell.eprint("mkdir: cannot create directory '" .. name .. "': " .. why)
         status = command.FAILURE
     end
 
@@ -48,7 +48,7 @@ function mkdir.run(opts, shell)
                         break
                     end
                     if opts.verbose then
-                        shell.print("mkdir: created directory '" .. shown .. "'")
+                        shell.eprint("mkdir: created directory '" .. shown .. "'")
                     end
                 end
             end
@@ -64,7 +64,7 @@ function mkdir.run(opts, shell)
             elseif not create(path) then
                 fail(name, "Permission denied")
             elseif opts.verbose then
-                shell.print("mkdir: created directory '" .. name .. "'")
+                shell.eprint("mkdir: created directory '" .. name .. "'")
             end
         end
     end

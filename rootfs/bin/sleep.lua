@@ -14,8 +14,8 @@ function sleep.run(opts, shell)
     for _, arg in ipairs(opts.number) do
         local number, suffix = arg:match("^(%d*%.?%d+)([smhd]?)$")
         if not number then
-            shell.print("sleep: invalid time interval '" .. arg .. "'")
-            shell.print("Try 'sleep --help' for more information.")
+            shell.eprint("sleep: invalid time interval '" .. arg .. "'")
+            shell.eprint("Try 'sleep --help' for more information.")
             return command.FAILURE
         end
         total = total + tonumber(number) * UNITS[suffix ~= "" and suffix or "s"]

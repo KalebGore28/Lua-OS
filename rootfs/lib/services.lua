@@ -229,6 +229,7 @@ local function serviceApi(self, unit)
     function api.isatty()
         return false
     end
+    api.eprint = api.print -- errors go to the journal too
     function api.resolve(path)
         return normalize(path, api.cwd)
     end
@@ -242,7 +243,7 @@ local function serviceApi(self, unit)
     end
     function api.tick()
         coroutine.yield()
-        return not unit.stopping
+        return not (unit.stopping or unit.signaled)
     end
     function api.sleep(seconds)
         local deadline = millis() + seconds * 1000
@@ -299,6 +300,22 @@ local function spawn(self, unit)
     unit.pid = processLib:newPid()
     unit.command = words[1]:match("([^/]+)$"):gsub("%.lua$", "")
     unit.proc = {name = unit.name, pid = unit.pid, job = unit}
+    unit.signaled, unit.paused = nil, false
+    unit.entry = processLib.register({
+        pid = unit.pid,
+        ppid = 1,
+        comm = unit.command,
+        args = unit.exec,
+        state = function()
+            if unit.paused then
+                return "Ts"
+            end
+            return (processLib.running() == unit.entry and "R" or "S") .. "s"
+        end,
+        signal = function(name)
+            return self:signal(unit, name)
+        end
+    })
     unit.started_ms, unit.ended_ms = millis(), nil
     unit.stopping, unit.stop_deadline, unit.restart_at = false, nil, nil
     unit.exit_status, unit.result = nil, nil
@@ -365,9 +382,32 @@ function services.stop(self, name)
         unit.state, unit.sub = "inactive", "dead"
     end
     if unit.co and not unit.stopping then
+        unit.paused = false -- systemd sends SIGCONT with SIGTERM too
         unit.stopping, unit.stop_deadline = true, millis() + self.STOP_TIMEOUT_MS
         unit.state, unit.sub = "deactivating", "stop-sigterm"
         self:journal(unit, "Stopping " .. unit.description .. "...")
+    end
+    return true
+end
+
+--- kill PID for a service's process. TERM, INT and HUP make its tick()
+--- return false; KILL ends it at once; STOP and CONT pause and continue
+--- it. Ended by a signal, it counts as failed, so Restart=on-failure
+--- starts it again, as with systemd.
+function services.signal(self, unit, name)
+    if not unit.co then
+        return false, "No such process"
+    end
+    if name == "STOP" then
+        unit.paused = true
+    elseif name == "CONT" then
+        unit.paused = false
+    elseif name == "KILL" then
+        unit.signaled = "KILL"
+        finish(self, unit, true, 137)
+    else
+        unit.signaled = name
+        unit.paused = false
     end
     return true
 end
@@ -381,6 +421,7 @@ end
 --- The process ended: record how, and restart it if Restart= says so.
 finish = function(self, unit, ok, result)
     unit.co, unit.ended_ms = nil, millis()
+    processLib.unregister(unit.pid)
     pcall(function()
         require("socket"):closeOwnedBy(unit)
     end)
@@ -399,8 +440,17 @@ finish = function(self, unit, ok, result)
         self:journal(unit, "Stopped " .. unit.description .. ".")
         return
     end
-    local failed = status ~= 0
-    if failed then
+    local signaled = unit.signaled
+    unit.signaled = nil
+    local failed = status ~= 0 or signaled ~= nil
+    if signaled then
+        -- Ended by kill: systemd counts that as a failure.
+        local number = ({HUP = 1, INT = 2, KILL = 9, TERM = 15})[signaled] or 15
+        unit.exit_status = 128 + number
+        unit.state, unit.sub, unit.result = "failed", "failed", "signal"
+        self:journal(unit, ("Main process exited, code=killed, status=%d/%s"):format(number, signaled))
+        self:journal(unit, "Failed with result 'signal'.")
+    elseif failed then
         unit.state, unit.sub, unit.result = "failed", "failed", "exit-code"
         self:journal(unit, "Main process exited, status=" .. status .. "/FAILURE")
         self:journal(unit, "Failed with result 'exit-code'.")
@@ -424,10 +474,12 @@ function services.tick(self)
             self:journal(unit, "Scheduled restart job, restart counter is at " .. #unit.starts .. ".")
             self:start(unit.name)
         end
-        if unit.co then
+        if unit.co and not unit.paused then
             local before = processLib.current
             processLib.current = unit.proc
+            processLib.enter(unit.entry)
             local ok, result = coroutine.resume(unit.co)
+            processLib.leave()
             processLib.current = before
             if coroutine.status(unit.co) == "dead" then
                 finish(self, unit, ok, result)

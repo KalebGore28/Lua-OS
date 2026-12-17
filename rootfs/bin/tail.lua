@@ -54,7 +54,7 @@ function tail.run(opts, shell)
     local from_start = text:sub(1, 1) == "+"
     local count = tonumber(text:match("^[-+]?(%d+)$"))
     if not count then
-        shell.print("tail: invalid number of lines: '" .. text .. "'")
+        shell.eprint("tail: invalid number of lines: '" .. text .. "'")
         return command.FAILURE
     end
     local names = input.names(opts.file)
@@ -76,7 +76,7 @@ function tail.run(opts, shell)
     for _, name in ipairs(names) do
         local reader, err = input.open(shell, name)
         if not reader then
-            shell.print("tail: cannot open '" .. name .. "' for reading: " .. err:sub(#name + 3))
+            shell.eprint("tail: cannot open '" .. name .. "' for reading: " .. err:sub(#name + 3))
             status = command.FAILURE
         else
             header(name, reader.stdin)
@@ -124,7 +124,7 @@ function tail.run(opts, shell)
         for _, file in ipairs(followed) do
             local size, data = readFrom(file.path, file.size)
             if size and size < file.size then
-                shell.print("tail: " .. file.name .. ": file truncated")
+                shell.eprint("tail: " .. file.name .. ": file truncated")
                 size, data = readFrom(file.path, 0)
                 file.pending = ""
             end

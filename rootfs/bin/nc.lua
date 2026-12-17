@@ -41,7 +41,7 @@ local millis = computer.millis
 local function parsePort(shell, text)
     local port = tonumber(text)
     if not socket.validPort(port) then
-        shell.print("nc: port number invalid: " .. tostring(text))
+        shell.eprint("nc: port number invalid: " .. tostring(text))
         return nil
     end
     return port
@@ -82,7 +82,7 @@ local function chat(shell, opts, conn)
         while line do
             local ok, err = conn:send(line .. "\n")
             if not ok then
-                shell.print("nc: write failed: " .. tostring(err))
+                shell.eprint("nc: write failed: " .. tostring(err))
                 break
             end
             line, eof = shell.readLine()
@@ -104,7 +104,7 @@ local function chat(shell, opts, conn)
         shell.print(partial)
     end
     if conn.error then
-        shell.print("nc: " .. conn.error)
+        shell.eprint("nc: " .. conn.error)
         status = status or command.FAILURE
     end
     -- Like Linux closing the socket: the kernel finishes the close (FIN).
@@ -152,7 +152,7 @@ local function udpChat(shell, opts, sock, peer, port)
             if peer then
                 local ok, err = sock:sendto(peer, port, line)
                 if not ok then
-                    shell.print("nc: write failed: " .. tostring(err))
+                    shell.eprint("nc: write failed: " .. tostring(err))
                 end
             end
             line, eof = shell.readLine()
@@ -173,7 +173,7 @@ local function listen(shell, opts, port)
     if opts.udp then
         local sock, err = socket.udp(port)
         if not sock then
-            shell.print("nc: " .. err)
+            shell.eprint("nc: " .. err)
             return command.FAILURE
         end
         if opts.verbose then
@@ -189,7 +189,7 @@ local function listen(shell, opts, port)
 
     local server, err = socket.listen(port)
     if not server then
-        shell.print("nc: " .. err)
+        shell.eprint("nc: " .. err)
         return command.FAILURE
     end
     local ok, status = pcall(function()
@@ -226,7 +226,7 @@ local function connect(shell, opts, host, port)
         if card == "interrupted" then
             return command.INTERRUPTED
         end
-        shell.print("nc: getaddrinfo for host \"" .. host .. "\" port " .. port .. ": " .. card)
+        shell.eprint("nc: getaddrinfo for host \"" .. host .. "\" port " .. port .. ": " .. card)
         return command.FAILURE
     end
     local proto = opts.udp and "udp" or "tcp"
@@ -234,7 +234,7 @@ local function connect(shell, opts, host, port)
     if opts.udp then
         local sock, err = socket.udp(port, card)
         if not sock then
-            shell.print("nc: " .. err)
+            shell.eprint("nc: " .. err)
             return command.FAILURE
         end
         if opts.verbose or opts.zero then
@@ -290,13 +290,13 @@ end
 
 function nc.run(opts, shell)
     if opts.timeout and opts.timeout <= 0 then
-        shell.print("nc: timeout invalid: " .. tostring(opts.timeout))
+        shell.eprint("nc: timeout invalid: " .. tostring(opts.timeout))
         return command.FAILURE
     end
     if opts.listen then
         local text = opts.source_port or opts.port or opts.destination
         if not text then
-            shell.print("nc: missing port number")
+            shell.eprint("nc: missing port number")
             return command.FAILURE
         end
         local port = parsePort(shell, text)

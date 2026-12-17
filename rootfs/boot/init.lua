@@ -13,6 +13,24 @@ local services = require("services")
 local processLib = require("process")
 local log = require("log")
 
+-- PID 1 in the process table. Like Linux's init it ignores signals it has
+-- no use for, so kill 1 does nothing. Its CPU time is the main loop's own
+-- work: events, hardware, sockets, the screen.
+local init = processLib.register({
+    pid = 1,
+    ppid = 0,
+    comm = "init",
+    args = "/boot/init.lua",
+    started = 0,
+    state = function()
+        return "Ss"
+    end,
+    signal = function()
+        return true
+    end
+})
+processLib.enter(init)
+
 -- Enabled services first, like systemd starts them before the login prompt.
 services:startEnabled()
 

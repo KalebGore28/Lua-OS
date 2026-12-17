@@ -164,8 +164,13 @@ function systemctl.run(opts, shell)
                 if unit.co then
                     shell.print("   Main PID: " .. unit.pid .. " (" .. tostring(unit.command) .. ")")
                 elseif unit.pid then
-                    shell.print("    Process: " .. unit.pid .. " ExecStart=" .. tostring(unit.exec) ..
-                                    " (code=exited, status=" .. tostring(unit.exit_status) .. ")")
+                    local how = " (code=exited, status=" .. tostring(unit.exit_status) .. ")"
+                    if unit.result == "signal" then
+                        -- Ended by kill: the signal, as systemd shows it.
+                        local names = {[129] = "HUP", [130] = "INT", [137] = "KILL"}
+                        how = " (code=killed, signal=" .. (names[unit.exit_status] or "TERM") .. ")"
+                    end
+                    shell.print("    Process: " .. unit.pid .. " ExecStart=" .. tostring(unit.exec) .. how)
                 end
                 local first = math.max(1, #unit.journal - lines + 1)
                 if #unit.journal > 0 and lines > 0 then

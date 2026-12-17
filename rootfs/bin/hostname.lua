@@ -21,7 +21,7 @@ function hostname.run(opts, shell)
     end
     local ok, err = network:setHostname(opts.name)
     if not ok then
-        shell.print("hostname: " .. err)
+        shell.eprint("hostname: " .. err)
         return command.FAILURE
     end
 end

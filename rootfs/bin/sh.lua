@@ -11,7 +11,10 @@
 -- Output redirection works like bash's: "command > FILE" writes what the
 -- command prints to FILE (emptying it first), ">> FILE" adds to the end,
 -- and "command < FILE" gives it FILE to read instead of the keyboard.
--- Lua-OS has one output stream, so error messages go to the file as well.
+-- Error messages (shell.eprint) are a second stream, like stderr: they stay
+-- on the screen unless redirected with "2> FILE" or "2>> FILE", or sent
+-- where the output goes with "2>&1". ">&2" sends the output to the errors'
+-- place. /dev/null (only in redirections) throws away what goes to it.
 --
 -- Pipelines work like bash's: "a | b | c" runs the commands together as
 -- one job, and what each prints, the next reads with shell.readLine(). The
@@ -38,6 +41,8 @@
 -- What a command gets as `shell`:
 --   shell.print(...)        write a line on the screen
 --   shell.printSpans(spans) write one line in colours: {{"text", color}, ...}
+--   shell.eprint(...)       write an error message (stderr): it goes to the
+--                           screen even when the output is piped or in a file
 --   shell.colors            colours to use: green, red, yellow, blue, magenta,
 --                           cyan, gray, white
 --   shell.env               variables: HOME, PATH, PWD, OLDPWD, USER, HOSTNAME, ...
@@ -206,7 +211,9 @@ end
 --- Takes the redirections (> FILE, >> FILE and < FILE) out of a command
 --- line, as bash does before splitting it into words. A quoted or escaped
 --- > or < is left alone. Returns the rest of the line and the redirections
---- {{append = bool, input = bool, target = text}}, or nil and a syntax error.
+--- {{append = bool, input = bool, fd = 1 or 2, dup = 1 or 2, target = text}},
+--- or nil and a syntax error. "2>" redirects errors (fd 2); ">&2" and
+--- "2>&1" (dup) send one stream where the other goes.
 local function takeRedirects(line)
     local rest, redirects = {}, {}
     local i, n = 1, #line
@@ -231,8 +238,20 @@ local function takeRedirects(line)
             i = i + 1
         elseif c == ">" or c == "<" then
             local input = c == "<"
+            local fd = 1
+            if not input and rest[#rest] == "2" and (#rest == 1 or rest[#rest - 1]:match("^%s$")) then
+                fd = 2 -- "2>": the errors
+                remove(rest)
+            end
             local append = not input and line:sub(i + 1, i + 1) == ">"
             i = i + (append and 2 or 1)
+            local dup = not input and line:sub(i, i) == "&" and tonumber(line:sub(i + 1, i + 1))
+            if dup == 1 or dup == 2 then
+                insert(redirects, {fd = fd, dup = dup})
+                insert(rest, " ")
+                i = i + 2
+                goto continue
+            end
             while i <= n and line:sub(i, i):match("%s") do
                 i = i + 1
             end
@@ -260,12 +279,13 @@ local function takeRedirects(line)
                 local token = line:sub(i, i)
                 return nil, "syntax error near unexpected token `" .. (token == "" and "newline" or token) .. "'"
             end
-            insert(redirects, {append = append, input = input, target = target})
+            insert(redirects, {append = append, input = input, fd = fd, target = target})
             insert(rest, " ")
         else
             insert(rest, c)
             i = i + 1
         end
+        ::continue::
     end
     return concat(rest), redirects
 end
@@ -293,6 +313,10 @@ local function fileSink(f)
     end
     return sink
 end
+
+--- Where output goes when it is sent to the screen on purpose (">&2"):
+--- set up per shell, see screenSink below.
+local SCREEN = {}
 
 --- Splits a command line at each | outside quotes, like bash. Returns the
 --- commands' text, or nil and a syntax error.
@@ -410,6 +434,22 @@ end
 
 return function(process)
     local gpuLib = require("gpu")
+    -- The shell in the process table: a login shell on tty1. Like an
+    -- interactive bash it ignores TERM, INT and HUP; it can't be killed or
+    -- stopped, as nothing would give the terminal back.
+    if process and process.entry then
+        local entry = process.entry
+        entry.comm, entry.args, entry.tty = "sh", "-sh", "tty1"
+        entry.state = function()
+            return "Ss"
+        end
+        entry.signal = function(name)
+            if name == "KILL" or name == "STOP" then
+                return false, "Operation not permitted"
+            end
+            return true
+        end
+    end
     -- Wait for a GPU with a screen (a Screen Driver card or a networked
     -- screen). The main loop looks for new hardware every second.
     local has_screen, gpu = gpuLib:add_lessor(process)
@@ -447,6 +487,7 @@ return function(process)
     local stdin_eof = false -- Ctrl+D was pressed on an empty line
     local refresh, handleEvent -- defined further down
     local addJob, newJob, waitForeground, closeOutputs -- the job functions below
+    local signalJob, signalStage -- kill, below
     local openRedirect, openInput -- for > >> and <, below
 
     local shell = {
@@ -535,6 +576,11 @@ return function(process)
             wrap({{line, FG}}, lines)
         end
         trimScrollback()
+    end
+
+    --- Error messages: on the screen, like stderr on a terminal.
+    function shell.eprint(...)
+        shell.print(...)
     end
 
     --- Shows status lines from log.status(), e.g. "[  OK  ] Found Network Card 1".
@@ -719,11 +765,18 @@ return function(process)
         end
     end
 
-    --- Closes the files and pipes a job's commands print to.
+    --- Closes the files and pipes a job's commands print to, and takes
+    --- its commands out of the process table.
     function closeOutputs(job)
         for _, stage in ipairs(job.stages or {}) do
-            if stage.out then
+            if stage.out and stage.out ~= SCREEN then
                 stage.out.close()
+            end
+            if stage.err and stage.err ~= stage.out and stage.err ~= SCREEN then
+                stage.err.close()
+            end
+            if stage.pid then
+                processLib.unregister(stage.pid)
             end
         end
     end
@@ -824,22 +877,43 @@ return function(process)
 
         -- Output goes to the screen, or to the file (> or >>) or pipe (|).
         function api.isatty()
-            return stage.out == nil
+            return stage.out == nil or stage.out == SCREEN
+        end
+
+        --- The sink for output (nil: the screen).
+        local function sink(which)
+            local s = stage[which]
+            if s == SCREEN then
+                return nil
+            end
+            return s
         end
 
         function api.print(...)
-            if stage.out then
-                stage.out.print(...)
+            local out = sink("out")
+            if out then
+                out.print(...)
             else
                 shell.print(...)
             end
         end
 
         function api.printSpans(spans)
-            if stage.out then
-                stage.out.printSpans(spans)
+            local out = sink("out")
+            if out then
+                out.printSpans(spans)
             else
                 shell.printSpans(spans)
+            end
+        end
+
+        --- Errors: the screen, unless 2> or 2>&1 sent them elsewhere.
+        function api.eprint(...)
+            local err = sink("err")
+            if err then
+                err.print(...)
+            else
+                shell.print(...)
             end
         end
 
@@ -847,7 +921,8 @@ return function(process)
         --- one's output has ended (SIGPIPE on Linux).
         function api.tick()
             coroutine.yield()
-            return not (job.interrupted or job.killed or (stage.out and stage.out.broken))
+            local out = sink("out")
+            return not (job.interrupted or job.killed or stage.interrupted or stage.killed or (out and out.broken))
         end
 
         function api.sleep(seconds)
@@ -926,12 +1001,15 @@ return function(process)
         elseif stage.builtin then
             -- Built-ins print with shell.print: send that where this
             -- command's output goes while it runs.
-            local saved = {shell.print, shell.printSpans, shell.isatty}
-            if stage.out then
+            local saved = {shell.print, shell.printSpans, shell.isatty, shell.eprint}
+            if stage.out and stage.out ~= SCREEN then
                 shell.print, shell.printSpans, shell.isatty = stage.api.print, stage.api.printSpans, stage.api.isatty
             end
+            if stage.err and stage.err ~= SCREEN then
+                shell.eprint = stage.api.eprint
+            end
             local ok, status = pcall(builtins[stage.name], stage.words)
-            shell.print, shell.printSpans, shell.isatty = saved[1], saved[2], saved[3]
+            shell.print, shell.printSpans, shell.isatty, shell.eprint = saved[1], saved[2], saved[3], saved[4]
             if not ok then
                 error(status, 0)
             end
@@ -955,7 +1033,6 @@ return function(process)
     function newJob(line, stages)
         local job = {
             name = stages[1].name or "sh",
-            pid = processLib:newPid(),
             line = line,
             stages = stages,
             state = "Running"
@@ -965,16 +1042,48 @@ return function(process)
             stage.co = coroutine.create(function()
                 return runStage(stage)
             end)
+            -- Every command has its own PID, as if forked; the job's is
+            -- the last one's, as bash shows for a pipeline.
+            stage.pid = processLib:newPid()
+            job.pid = stage.pid
+            local args = {stage.name or "sh"}
+            for _, word in ipairs(stage.words) do
+                args[#args + 1] = word
+            end
+            stage.entry = processLib.register({
+                pid = stage.pid,
+                ppid = process and process.pid or 1,
+                comm = stage.name or "sh",
+                args = concat(args, " "),
+                tty = "tty1",
+                state = function()
+                    local state = "S"
+                    if job.state == "Stopped" then
+                        state = "T"
+                    elseif processLib.running() == stage.entry then
+                        state = "R"
+                    end
+                    return state .. (fg == job and "+" or "")
+                end,
+                signal = function(name)
+                    return signalStage(job, stage, name)
+                end
+            })
         end
         job.co = coroutine.create(function()
             while true do
                 local running = false
                 for _, stage in ipairs(stages) do
                     if not stage.done then
+                        processLib.enter(stage.entry)
                         local ok, result = coroutine.resume(stage.co)
+                        processLib.leave()
                         if coroutine.status(stage.co) == "dead" then
                             stage.done = true
-                            if ok then
+                            processLib.unregister(stage.pid)
+                            if stage.killed and ok then
+                                stage.status = 143 -- 128 + SIGTERM
+                            elseif ok then
                                 stage.status = tonumber(result) or 0
                             else
                                 shell.print(tostring(stage.name) .. ": " .. tostring(result))
@@ -983,8 +1092,11 @@ return function(process)
                             end
                             -- The next command reads to the end; the one
                             -- before is told to stop.
-                            if stage.out then
+                            if stage.out and stage.out ~= SCREEN then
                                 stage.out.close()
+                            end
+                            if stage.err and stage.err ~= stage.out and stage.err ~= SCREEN then
+                                stage.err.close()
                             end
                             if stage.input then
                                 stage.input.broken = true
@@ -1160,35 +1272,69 @@ return function(process)
         for _, target in ipairs(targets) do
             local job, err
             if target:match("^%d+$") then
-                for _, j in pairs(jobs) do
-                    if j.pid == tonumber(target) then
-                        job = j
-                    end
-                end
-                if not job then
-                    err = "(" .. target .. ") - " ..
-                              (tonumber(target) == process.pid and "Operation not permitted" or "No such process")
+                -- Any process: a command, a service, the shell, init.
+                local ok, problem = processLib.signal(tonumber(target), signal)
+                if not ok then
+                    err = "(" .. target .. ") - " .. tostring(problem)
                 end
             else
                 job, err = findJob(target)
             end
-            if not job then
-                shell.print("sh: kill: " .. err)
+            if job then
+                signalJob(job, signal)
+            elseif err then
+                shell.eprint("sh: kill: " .. err)
                 status = 1
-            elseif signal == "KILL" then
-                killJob(job)
-            elseif signal == "STOP" then
-                stopJob(job, "signal")
-            elseif signal == "CONT" then
-                job.state, job.reason = "Running", nil
-            elseif signal == "INT" then
-                job.interrupted = true
-            else -- TERM, HUP: the program gets to clean up (tick() returns false)
-                job.killed = true
-                job.state, job.reason = "Running", nil
             end
         end
         return status
+    end
+
+    --- Sends a signal to every command of a job (kill %N).
+    function signalJob(job, signal)
+        if signal == "KILL" then
+            killJob(job)
+        elseif signal == "STOP" then
+            stopJob(job, "signal")
+        elseif signal == "CONT" then
+            job.state, job.reason = "Running", nil
+        elseif signal == "INT" then
+            job.interrupted = true
+        else -- TERM, HUP: the program gets to clean up (tick() returns false)
+            job.killed = true
+            job.state, job.reason = "Running", nil
+        end
+        return true
+    end
+
+    --- Sends a signal to one command of a job (kill PID). A job of one
+    --- command is the same as kill %N; in a pipeline only that command
+    --- ends (STOP and CONT stop or continue the whole job).
+    function signalStage(job, stage, signal)
+        if #job.stages == 1 or signal == "STOP" or signal == "CONT" then
+            return signalJob(job, signal)
+        end
+        if stage.done then
+            return false, "No such process"
+        end
+        if signal == "KILL" then
+            stage.done, stage.status, stage.co = true, 137, nil
+            processLib.unregister(stage.pid)
+            if stage.out and stage.out ~= SCREEN then
+                stage.out.close()
+            end
+            if stage.input then
+                stage.input.broken = true
+            end
+        elseif signal == "INT" then
+            stage.interrupted = true
+        else
+            stage.killed = true
+        end
+        if job.state == "Stopped" and signal ~= "INT" then
+            job.state, job.reason = "Running", nil
+        end
+        return true
     end
 
     --- Runs the commands of one line (one, or several joined by |) and
@@ -1215,18 +1361,35 @@ return function(process)
         -- One command: a built-in runs straight away (cd, fg and the rest
         -- change the shell itself).
         local words, output, name = stages[1].words, stages[1].out, stages[1].name
+        if output == SCREEN then
+            output = nil -- ">&2": errors are on the screen, so the output is too
+        end
+        local errors = stages[1].err ~= SCREEN and stages[1].err or nil
+        local function closeFiles()
+            if output then
+                output.close()
+            end
+            if errors and errors ~= output then
+                errors.close()
+            end
+        end
         if builtins[name] then
-            if not output then
+            if not output and not errors then
                 return builtins[name](words)
             end
-            local print, printSpans, isatty = shell.print, shell.printSpans, shell.isatty
-            shell.print, shell.printSpans = output.print, output.printSpans
-            shell.isatty = function()
-                return false
+            local print, printSpans, isatty, eprint = shell.print, shell.printSpans, shell.isatty, shell.eprint
+            if output then
+                shell.print, shell.printSpans = output.print, output.printSpans
+                shell.isatty = function()
+                    return false
+                end
+            end
+            if errors then
+                shell.eprint = errors.print
             end
             local ok, status = pcall(builtins[name], words)
-            shell.print, shell.printSpans, shell.isatty = print, printSpans, isatty
-            output.close()
+            shell.print, shell.printSpans, shell.isatty, shell.eprint = print, printSpans, isatty, eprint
+            closeFiles()
             if not ok then
                 shell.print("sh: " .. name .. ": " .. tostring(status))
                 return 1
@@ -1235,10 +1398,12 @@ return function(process)
         end
 
         if not stages[1].path then
-            if output then
-                output.close()
+            if errors then
+                errors.print(name .. ": command not found")
+            else
+                shell.print(name .. ": command not found")
             end
-            shell.print(name .. ": command not found")
+            closeFiles()
             return 127
         end
 
@@ -1259,6 +1424,10 @@ return function(process)
             return nil, redirect.target .. ": ambiguous redirect"
         end
         local path = shell.resolve(names[1])
+        if path == "/dev/null" then
+            -- FicsIt-Networks' /dev holds the drives; /dev/null is the shell's.
+            return {write = function() end, close = function() end}
+        end
         if filesystem.isDir(path) then
             return nil, names[1] .. ": Is a directory"
         end
@@ -1280,6 +1449,11 @@ return function(process)
             return nil, redirect.target .. ": ambiguous redirect"
         end
         local path = shell.resolve(names[1])
+        if path == "/dev/null" then
+            local empty = newPipe()
+            empty.close()
+            return empty
+        end
         if filesystem.isDir(path) then
             return nil, names[1] .. ": Is a directory"
         end
@@ -1335,6 +1509,11 @@ return function(process)
                 return fail(redirects, 2)
             end
             local stage = {words = splitWords(stripped, shell.env)}
+            -- In order, like bash: "> f 2>&1" sends both to f, "2>&1 > f"
+            -- sends errors where the output went before (the screen or
+            -- the pipe). "stdout" stands for the pipe or screen until the
+            -- pipes are made below.
+            local which = {"out", "err"}
             for _, redirect in ipairs(redirects) do
                 if redirect.input then
                     local pipe, problem = openInput(redirect)
@@ -1342,17 +1521,24 @@ return function(process)
                         return fail(problem, 1)
                     end
                     stage.input = pipe
+                elseif redirect.dup then
+                    local from, to = which[redirect.fd], which[redirect.dup]
+                    local target = stage[to]
+                    if target == nil then
+                        target = to == "out" and "stdout" or SCREEN
+                    end
+                    stage[from] = target
                 else
                     local f, problem = openRedirect(redirect)
                     if not f then
                         return fail(problem, 1)
                     end
-                    if stage.out then
-                        stage.out.close()
-                    end
-                    stage.out = fileSink(f)
-                    insert(opened, stage.out)
+                    stage[which[redirect.fd]] = fileSink(f)
+                    insert(opened, stage[which[redirect.fd]])
                 end
+            end
+            if stage.out == "stdout" then
+                stage.out = nil -- "2>&1 >&2"-like loops end at the screen
             end
             stages[k] = stage
             stage.redirected = #redirects > 0
@@ -1360,8 +1546,10 @@ return function(process)
         if #stages == 1 and #stages[1].words == 0 then
             if stages[1].redirected then
                 -- "> file" alone just creates (or empties) the file.
-                if stages[1].out then
-                    stages[1].out.close()
+                for _, which in ipairs({"out", "err"}) do
+                    if stages[1][which] and stages[1][which] ~= SCREEN then
+                        stages[1][which].close()
+                    end
                 end
                 shell.env["?"] = 0
             elseif background then
@@ -1372,15 +1560,24 @@ return function(process)
         end
         -- Join the commands with pipes. A command whose output already goes
         -- to a file sends nothing down the pipe, as in bash.
-        for k = 1, #stages - 1 do
-            local pipe = newPipe()
-            if stages[k].out then
-                pipe.close()
-            else
-                stages[k].out = pipe
-            end
-            if not stages[k + 1].input then
-                stages[k + 1].input = pipe
+        for k, stage in ipairs(stages) do
+            local pipe = k < #stages and newPipe() or nil
+            if pipe then
+                local used = false
+                if not stage.out then
+                    stage.out, used = pipe, true
+                end
+                if stage.err == "stdout" then
+                    stage.err, used = pipe, true
+                end
+                if not used then
+                    pipe.close()
+                end
+                if not stages[k + 1].input then
+                    stages[k + 1].input = pipe
+                end
+            elseif stage.err == "stdout" then
+                stage.err = stage.out -- the last command: where its output goes
             end
         end
         shell.env["?"] = runLine(stages, (command_line:gsub("^%s+", "")), background)
