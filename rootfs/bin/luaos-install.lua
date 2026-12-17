@@ -16,7 +16,7 @@
 -- format. The EEPROM is in the computer, not on the drive: a new computer
 -- needs /boot/eeprom.lua pasted into its EEPROM once.
 local command = require("command")
-local devices = require("devices")
+local bootloader = require("bootloader")
 local files = require("files")
 local release = require("release")
 local hostnames = require("hostname")
@@ -33,33 +33,7 @@ install:argument("drive", "The drive to install on."):args("?")
 install:option("-n --hostname", "Hostname for the new computer ('-' for none: the computer case's nick is used)."):argname(
     "<name>")
 
---- Drives in this computer, sorted by name.
-local function allDrives()
-    local list = {}
-    for _, dev in ipairs(devices.list) do
-        if dev.bus == "drive" then
-            list[#list + 1] = dev
-        end
-    end
-    table.sort(list, function(a, b)
-        return a.name < b.name
-    end)
-    return list
-end
-
---- The drive a name from the command line means, or nil.
-local function findDrive(arg, shell)
-    local up = arg:upper()
-    local path = shell.resolve(arg)
-    for _, dev in ipairs(allDrives()) do
-        local uuid = tostring(dev.object):upper()
-        if dev.name == arg or "/dev/" .. dev.name == arg or (#up >= 4 and uuid:sub(1, #up) == up) or
-            (dev.mountpoint and dev.mountpoint == path) then
-            return dev
-        end
-    end
-    return nil
-end
+local allDrives, findDrive = bootloader.drives, bootloader.findDrive
 
 --- Number of files under `path` (a folder or a file).
 local function countFiles(path)
@@ -331,21 +305,21 @@ function install.run(opts, shell)
     shell.print("Installed " .. osName(installed) .. " on " .. dev.name .. ": " .. copied .. " files.")
 
     -- 6. Boot order: this computer has two drives with Lua-OS now.
-    local ok_get, current = pcall(computer.getEEPROM)
-    local code = files.read("/boot/eeprom.lua")
+    -- The shipped bootloader, set to boot the drive running now (keeping
+    -- this EEPROM's own version would leave an old one in place).
+    local current = bootloader.current()
+    local shipped = bootloader.shipped()
     local uuid = root and tostring(root.object)
-    if uuid and code and code:find("local BOOT_DRIVE = ", 1, true) and
-        not (ok_get and type(current) == "string" and current:find('BOOT_DRIVE = "' .. uuid .. '"', 1, true)) then
+    local pinned_now = current and bootloader.bootDrive(current)
+    if uuid and shipped and not (pinned_now and pinned_now:upper() == uuid:upper()) then
         shell.print("")
         shell.print("This computer now has two drives with Lua-OS, and could start from either.")
         if yesNo("Always boot it from " .. root.name .. " (the drive running now)? This rewrites its EEPROM.", true) then
-            local pinned = code:gsub("local BOOT_DRIVE = [^\n]*", 'local BOOT_DRIVE = "' .. uuid .. '"', 1)
-            local ok_set, err = pcall(computer.setEEPROM, pinned)
-            local ok_check, now = pcall(computer.getEEPROM)
-            if ok_set and ok_check and now == pinned then
+            local ok_set, err = bootloader.write(bootloader.withDrive(shipped, uuid))
+            if ok_set then
                 shell.print("The EEPROM now boots " .. root.name .. " (" .. uuid:sub(1, 8) .. ") first.")
             else
-                shell.print("luaos-install: could not write the EEPROM" .. (ok_set and "" or (": " .. tostring(err))))
+                shell.print("luaos-install: could not write the EEPROM: " .. tostring(err))
             end
         end
     end
