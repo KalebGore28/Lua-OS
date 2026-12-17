@@ -33,7 +33,7 @@ function journalctl.run(opts, shell)
         end
     else
         format = function(e)
-            return ("[%9.3f] %s: %s"):format(e[1] / 1000, e[3], e[4])
+            return ("[%9.3f] %s: %s"):format(e.ms / 1000, e.source, e.text)
         end
         entries = log.ring
     end

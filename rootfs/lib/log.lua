@@ -40,7 +40,7 @@ local log = {
     max_ring = 500 -- lines kept in memory for dmesg
 }
 
--- The ring buffer: {ms, level, source, text}, oldest first.
+-- The ring buffer: {ms = , level = , source = , text = }, oldest first.
 local ring = {}
 
 -- The log level each status is written at.
@@ -194,7 +194,7 @@ function log.status(state, source, ...)
     end
 end
 
---- The lines in the ring buffer, oldest first: {ms, level, source, text}.
+--- The lines in the ring buffer, oldest first: {ms, level, source, text} (named fields).
 function log.ring()
     local copy = {}
     for i, entry in ipairs(ring) do
