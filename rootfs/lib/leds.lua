@@ -1,6 +1,8 @@
 -- lib/leds.lua
 -- The lights subsystem, like /sys/class/leds on Linux. The indicator_pole
--- driver hands it lights, which are named led0, led1, ...
+-- driver hands it lights, which are named led0, led1, ...; the modular_pole
+-- driver hands it Modular Indicator Poles (pole0, pole1, ...), whose light
+-- modules are found through the pole (lib/modpole.lua).
 --
 -- A light has a colour (r, g, b, each 0 to 1) and a glow (how brightly it
 -- shines, 0 to 5; FicsIt-Networks calls it emissive). Indicator Poles can be
@@ -81,6 +83,18 @@ function leds.getColor(object)
     end)
     if not ok then
         return nil, tostring(r)
+    end
+    if type(r) ~= "number" and r ~= nil then
+        -- A Modular Indicator Pole's light module gives one Color struct
+        -- (r, g, b, a: a is the glow) instead of four numbers.
+        local c = r
+        local okc, cr, cg, cb, ca = pcall(function()
+            return c.r, c.g, c.b, c.a
+        end)
+        if not okc then
+            return nil, tostring(cr)
+        end
+        r, g, b, e = cr, cg, cb, ca
     end
     return tonumber(r) or 0, tonumber(g) or 0, tonumber(b) or 0, tonumber(e) or 0
 end

@@ -8,7 +8,7 @@
 --   indicator red                  every indicator (WHICH left out: all)
 --   indicator 2 green              number 2 in the list
 --   indicator "Main Gate" off      by the nickname you gave it in the game
---   indicator led0 blue            by its device name (see lspci)
+--   indicator led0 blue            by its device name (see lshw)
 --   indicator 2 blink red          blinks until Ctrl+C or another colour;
 --                                  end with & to keep it blinking
 --   indicator all orange bright    brightness: dim, normal, bright, max
@@ -18,15 +18,18 @@
 -- --brightness 0-5, -q to print nothing.
 --
 -- Stacked poles each count as one indicator, even the ones above that
--- aren't connected by cable: they are found through the pole below.
+-- aren't connected by cable: they are found through the pole below. Each
+-- light module on a Modular Indicator Pole counts as one too.
 local leds = require("leds")
+local modpole = require("modpole")
 
 local insert, concat = table.insert, table.concat
 local OK, FAIL, USAGE, INTERRUPTED = 0, 1, 2, 130
 
 local HELP = [[usage: indicator [WHICH] [WHAT] [HOW]
 
-Lists or sets the Indicator Poles on the network.
+Lists or sets the Indicator Poles on the network, and the light modules
+on Modular Indicator Poles.
 
   indicator                    list them, numbered, with their colours
   indicator red                set every indicator
@@ -36,7 +39,7 @@ Lists or sets the Indicator Poles on the network.
   indicator all orange bright  set every one, brightly
 
 WHICH   a nickname (set it in the game), a number from the list, all,
-        or a device name like led0. Left out: all.
+        or a device name like led0 or pole0. Left out: all.
 WHAT    a colour: ]] .. "%s" .. [[,
         #RRGGBB, or numbers like 1,0.5,0 or 255,128,0. Or off.
 HOW     blink, fast, slow; dim, normal, bright, max
@@ -135,16 +138,31 @@ local function indicators()
         return false
     end
     for _, light in ipairs(leds.lights) do
-        local stack = leds.stack(light.object)
-        for i, object in ipairs(stack) do
-            if not known(object) then
-                local cabled = leds:find(object)
+        if light.dev.class == "ModularIndicatorPole" then
+            -- Each light module on the pole is an indicator; they share
+            -- the pole's nickname, so the nickname sets them all.
+            local lights, total = modpole.modulesOf(light.object, "light")
+            local nick = nickOf(light.object)
+            for _, m in ipairs(lights) do
                 insert(list, {
-                    object = object,
-                    nick = nickOf(object),
-                    device = cabled and cabled.dev.name or nil,
-                    place = #stack > 1 and ("pole " .. i .. " of " .. #stack) or nil
+                    object = m.object,
+                    nick = nick,
+                    device = light.dev.name,
+                    place = total > 1 and ("module " .. m.number .. " of " .. total) or nil
                 })
+            end
+        else
+            local stack = leds.stack(light.object)
+            for i, object in ipairs(stack) do
+                if not known(object) then
+                    local cabled = leds:find(object)
+                    insert(list, {
+                        object = object,
+                        nick = nickOf(object),
+                        device = cabled and cabled.dev.name or nil,
+                        place = #stack > 1 and ("pole " .. i .. " of " .. #stack) or nil
+                    })
+                end
             end
         end
     end
@@ -277,7 +295,7 @@ return function(args, shell)
         return OK
     end
     if #list == 0 then
-        shell.eprint("indicator: no Indicator Poles found (connect one to this computer's network)")
+        shell.eprint("indicator: no indicators found (connect an Indicator Pole, or a Modular Indicator Pole with a light module, to this computer's network)")
         return FAIL
     end
     local entries = o.which or list

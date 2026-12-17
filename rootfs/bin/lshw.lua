@@ -2,7 +2,8 @@
 -- lshw [-short | -businfo] [-class CLASS]   lists the hardware, like Linux's
 -- lshw: the cards in the computer case (what lspci shows), the drives, and
 -- the things connected by network cable (screens, Speaker Poles, Indicator
--- Poles), which no other command lists.
+-- Poles and the modules on Modular Indicator Poles), which no other command
+-- lists.
 --
 -- Without options it prints a tree with each device's details; -short
 -- prints one line each, -businfo the same with where each one is plugged
@@ -109,6 +110,24 @@ local function inventory()
                     depth = 2,
                     details = details
                 })
+                -- Parts a driver finds through the device (a Modular
+                -- Indicator Pole's modules), one level below it.
+                local okParts, parts = false, nil
+                if dev.driver and dev.driver.parts then
+                    okParts, parts = pcall(dev.driver.parts, dev)
+                end
+                for j, part in ipairs(okParts and type(parts) == "table" and parts or {}) do
+                    insert(rows, {
+                        path = b.path .. "/" .. (i - 1) .. "/" .. (j - 1),
+                        class = part.class,
+                        description = part.description .. " (" .. dev.name .. ", " .. part.position .. ")",
+                        businfo = businfo .. "/" .. (j - 1),
+                        title = part.class,
+                        depth = 3,
+                        details = {{"description", part.description}, {"position", part.position},
+                                   {"part of", dev.name}, {"type", part.type}}
+                    })
+                end
             end
         end
     end
