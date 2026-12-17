@@ -8,7 +8,7 @@
 --
 -- Like Linux's ogg123 it waits until the file ends; Ctrl+C stops it. With
 -- -b it returns straight away and the sound keeps playing (stop it with
--- ogg123 --stop).
+-- ogg123 --stop). ogg123 -l lists the sounds there are.
 local command = require("command")
 local sound = require("sound")
 
@@ -21,6 +21,7 @@ ogg123:option("-d --device", "The speaker to play on, like snd0 (the first one b
 ogg123:flag("-q --quiet", "Don't print anything.")
 ogg123:flag("-b --background", "Return straight away and let the sound play (Lua-OS only).")
 ogg123:flag("--stop", "Stop what the speaker is playing (Lua-OS only).")
+ogg123:flag("-l --list", "List the sounds in " .. sound.DIR .. " (Lua-OS only).")
 
 -- How long to wait for the speaker to say it started. A file the game can't
 -- find never starts.
@@ -41,7 +42,32 @@ local function soundName(path)
     return path:sub(#prefix + 1):gsub("%.[oO][gG][gG]$", "")
 end
 
+--- The sounds under sound.DIR, as names to play ("alarm", "music/song").
+local function listSounds()
+    local names = {}
+    local function walk(dir, prefix)
+        local ok, children = pcall(filesystem.children, dir)
+        for _, child in ipairs(ok and children or {}) do
+            local path = dir .. "/" .. child
+            if filesystem.isDir(path) then
+                walk(path, prefix .. child .. "/")
+            elseif child:lower():match("%.ogg$") then
+                names[#names + 1] = prefix .. child:gsub("%.[oO][gG][gG]$", "")
+            end
+        end
+    end
+    walk(sound.DIR, "")
+    table.sort(names)
+    return names
+end
+
 function ogg123.run(opts, shell)
+    if opts.list then
+        for _, name in ipairs(listSounds()) do
+            shell.print(name)
+        end
+        return
+    end
     local card = sound:getCard(opts.device)
     if not card then
         shell.eprint("ogg123: " .. (opts.device and "no speaker named " .. opts.device or "no speaker found"))
@@ -54,7 +80,7 @@ function ogg123.run(opts, shell)
     end
     if not opts.file then
         shell.eprint("ogg123: no file given")
-        shell.eprint("Try 'ogg123 --help' for more information.")
+        shell.eprint("Try 'ogg123 -l' for the sounds there are, or 'ogg123 --help'.")
         return command.USAGE
     end
 
