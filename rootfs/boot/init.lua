@@ -15,7 +15,7 @@ local log = require("log")
 
 -- PID 1 in the process table. Like Linux's init it ignores signals it has
 -- no use for, so kill 1 does nothing. Its CPU time is the main loop's own
--- work: events, hardware, sockets, the screen.
+-- work (hardware, sockets, the screen), not the wait between ticks.
 local init = processLib.register({
     pid = 1,
     ppid = 0,
@@ -53,10 +53,13 @@ local TICK_MS = 50
 local function main_loop()
     local next_tick = computer.millis()
     while true do
+        -- Waiting for the next tick is idle time, not init's (see top).
+        processLib.leave()
         repeat
             local wait = (next_tick - computer.millis()) / 1000
             eventLib:handleEvent(wait > 0 and wait or 0)
         until computer.millis() >= next_tick
+        processLib.enter(init)
         next_tick = next_tick + TICK_MS
         if computer.millis() > next_tick then
             -- Running behind: start counting again rather than rushing to catch up.
