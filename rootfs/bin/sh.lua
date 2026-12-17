@@ -314,11 +314,6 @@ local function hostname()
     return require("network"):hostname()
 end
 
-local function osName()
-    local text = readFile("/etc/os-release") or ""
-    return text:match('PRETTY_NAME="([^"]*)"') or text:match("PRETTY_NAME=(%S+)") or "Lua-OS"
-end
-
 return function(process)
     local gpuLib = require("gpu")
     -- Wait for a GPU with a screen (a Screen Driver card or a networked
@@ -448,8 +443,15 @@ return function(process)
     --- Shows status lines from log.status(), e.g. "[  OK  ] Found Network Card 1".
     local function printStatuses()
         for _, status in ipairs(log.takeStatuses()) do
-            local tag = STATUS_TAGS[status.state] or {status.state, FG}
-            shell.printSpans({{"[", FG}, tag, {"] " .. status.text, FG}})
+            local name = status.state == "WELCOME" and status.text:match("^Welcome to (.-)!$")
+            if name then
+                -- systemd's greeting, with the name in the distribution's colour.
+                shell.printSpans({{"Welcome to ", FG}, {name, COLORS.blue}, {"!", FG}})
+                shell.print("")
+            else
+                local tag = STATUS_TAGS[status.state] or {status.state, FG}
+                shell.printSpans({{"[", FG}, tag, {"] " .. status.text, FG}})
+            end
         end
     end
 
@@ -1432,8 +1434,12 @@ return function(process)
         shell.print("")
         local issue = readFile("/etc/issue")
         if issue then
-            -- The escapes agetty understands that make sense here.
-            local codes = {s = osName(), n = shell.env.HOSTNAME, l = "tty1", ["\\"] = "\\"}
+            -- The escapes agetty understands that make sense here: \s system
+            -- name, \S pretty name, \r release, \v version (build), \m
+            -- machine, \n hostname, \l terminal.
+            local u = require("release").uname()
+            local codes = {s = u.sysname, S = u.pretty, r = u.release, v = u.version, m = u.machine,
+                           n = shell.env.HOSTNAME, l = "tty1", ["\\"] = "\\"}
             issue = issue:gsub("\\(.)", function(c)
                 return codes[c] or ("\\" .. c)
             end)

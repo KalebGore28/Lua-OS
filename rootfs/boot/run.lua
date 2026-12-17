@@ -34,6 +34,11 @@ for _, step in ipairs(STEPS) do
     if step == "globals" then
         log = require("log")
         log.start()
+        -- Like Linux's first line, and systemd's "Welcome to Arch Linux!".
+        local info = require("release").read("/") or {}
+        log.info("kernel", "Lua-OS version ", info.VERSION_ID or "?", " (build ", tostring(info.BUILD_ID or "?"), ") (",
+            _VERSION, ")")
+        log.status("WELCOME", "systemd", "Welcome to ", info.PRETTY_NAME or info.NAME or "Lua-OS", "!")
     end
     if DONE[step] then
         log.status("OK", "boot", DONE[step])

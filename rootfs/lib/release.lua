@@ -29,4 +29,21 @@ function release.read(root)
     return fields
 end
 
+--- What uname prints, from /etc/os-release:
+---   sysname "Lua-OS", nodename (the hostname), release "0.2",
+---   version "#3" (the build, as Linux numbers its builds), machine.
+function release.uname()
+    local info = release.read("/") or {}
+    local ok, network = pcall(require, "network")
+    return {
+        sysname = info.NAME or "Lua-OS",
+        nodename = ok and network:hostname() or "lua-os",
+        release = info.VERSION_ID or "0",
+        version = "#" .. tostring(info.BUILD_ID or 0),
+        machine = "ficsit-lua", -- FicsIt-Networks' Lua processor, where Linux says x86_64
+        os = info.NAME or "Lua-OS",
+        pretty = info.PRETTY_NAME or info.NAME or "Lua-OS"
+    }
+end
+
 return release
