@@ -1,0 +1,13 @@
+Packages this computer shares with the network (lib/pkg.lua, bin/pacman.lua).
+
+Each folder is one package: a PKGINFO file, and the package's files where
+they are installed (NAME/bin/NAME.lua becomes /bin/NAME.lua). PKGINFO:
+
+    pkgname = NAME          the same as the folder's name
+    pkgver = 1.0-1          raise it when you change the package
+    pkgdesc = What it does
+    depend = OTHER          one line for each package it needs
+
+Packages may put files in /bin, /etc, /lib and /usr. Computers install them
+with pacman -S NAME; this one shares them while luaos-updated runs
+(systemctl enable --now luaos-updated).

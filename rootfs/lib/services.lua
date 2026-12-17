@@ -8,7 +8,7 @@
 --   Description=Listen for messages on port 4000
 --
 --   [Service]
---   ExecStart=nc -lk 4000        any Lua-OS command line, or a script
+--   ExecStart=ping -i 5 host     any Lua-OS command line, or a script
 --                                (ExecStart=/root/pump.sh, or sh -c '...')
 --   Restart=on-failure           no (default), on-failure or always
 --   RestartSec=1                 seconds to wait before restarting

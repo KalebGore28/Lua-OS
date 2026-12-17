@@ -1,5 +1,5 @@
 [Unit]
-Description=Share Lua-OS updates with the network
+Description=Share Lua-OS updates and packages with the network
 
 [Service]
 ExecStart=luaos-update --serve

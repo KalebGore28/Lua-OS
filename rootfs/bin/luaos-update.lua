@@ -2,7 +2,8 @@
 -- luaos-update [-c] [-y] [-f] [-v] [--from HOST]   updates Lua-OS from
 -- another computer on the network, like pacman -Syu from a local mirror.
 -- luaos-update --serve                              shares this computer's
--- Lua-OS with the network (the luaos-updated service runs it).
+-- Lua-OS, and the packages in /srv/pkg, with the network (the
+-- luaos-updated service runs it; pacman installs the packages).
 --
 -- The newest build wins: BUILD_ID in /etc/os-release. Nothing is replaced
 -- until every file has arrived and you agree. Settings in /etc are kept: a
@@ -13,12 +14,12 @@
 local command = require("command")
 local files = require("files")
 local network = require("network")
+local pkg = require("pkg")
 local release = require("release")
 local socket = require("socket")
 local update = require("update")
 
-local DISCOVER_SECONDS = 2
-local TIMEOUT_SECONDS = 15
+local TIMEOUT_SECONDS = update.TIMEOUT_SECONDS
 
 local cmd = command("luaos-update", "Update Lua-OS from another computer on the network.",
     "Computers share their Lua-OS when the luaos-updated service runs on them " ..
@@ -28,7 +29,7 @@ cmd:flag("-y --yes", "Don't ask before applying the update.")
 cmd:flag("-f --force", "Update even if the other computer's build isn't newer (repairs changed files).")
 cmd:flag("-v --verbose", "Name every file as it is replaced.")
 cmd:option("--from", "Update from this computer instead of the newest one found."):argname("<host>")
-cmd:flag("--serve", "Share this computer's Lua-OS with the network (what luaos-updated runs).")
+cmd:flag("--serve", "Share this computer's Lua-OS, and its packages in /srv/pkg, with the network (what luaos-updated runs).")
 
 local millis = computer.millis
 
@@ -80,6 +81,44 @@ local function handle(client, line, shell)
         local data = client.allowed and client.allowed[rest] and files.read(rest)
         if not data then
             queue(client, "ERR Not a system file: " .. rest .. "\n")
+            return
+        end
+        local encoding, payload = update.encode(data)
+        queue(client, ("DATA %s %d\n"):format(encoding, #payload))
+        queue(client, payload)
+        client.sent = client.sent + 1
+    elseif verb == "PACKAGES" then
+        -- The packages in /srv/pkg (see lib/pkg.lua).
+        local list = pkg.repo("/")
+        local lines = {"PACKAGES " .. #list}
+        for _, info in ipairs(list) do
+            local depends = #info.depends > 0 and table.concat(info.depends, ",") or "-"
+            lines[#lines + 1] = ("PKG %s %s %d %s %s"):format(info.name, info.version, info.size, depends, info.desc)
+        end
+        lines[#lines + 1] = "END"
+        queue(client, table.concat(lines, "\n") .. "\n")
+    elseif verb == "PKGFILES" then
+        local list, err = rest:match("^[%w][%w._+-]*$") and filesystem.isFile(pkg.REPO .. "/" .. rest .. "/PKGINFO") and
+                              pkg.repoFiles(rest, "/")
+        if not list then
+            queue(client, "ERR " .. (err or ("No package " .. rest)) .. "\n")
+            return
+        end
+        client.packages = client.packages or {}
+        client.packages[rest] = {}
+        local lines = {"PKGFILES " .. #list}
+        for _, entry in ipairs(list) do
+            client.packages[rest][entry.path] = entry.source
+            lines[#lines + 1] = entry.size .. " " .. entry.path
+        end
+        lines[#lines + 1] = "END"
+        queue(client, table.concat(lines, "\n") .. "\n")
+    elseif verb == "PKGGET" then
+        local name, path = rest:match("^(%S+) (/%S+)$")
+        local source = name and client.packages and client.packages[name] and client.packages[name][path]
+        local data = source and files.read(source)
+        if not data then
+            queue(client, "ERR Not a file of that package: " .. rest .. "\n")
             return
         end
         local encoding, payload = update.encode(data)
@@ -170,99 +209,6 @@ end
 ---------------------------------------------------------------------------
 -- Client
 
---- Reads lines and exact byte counts from a connection, waiting with
---- shell.tick(). On failure: nil and why ("interrupted" for Ctrl+C).
-local function reader(conn, shell)
-    local buf = ""
-    local r = {}
-    local function fill()
-        local deadline = millis() + TIMEOUT_SECONDS * 1000
-        while true do
-            local data = conn:receive()
-            if data then
-                buf = buf .. data
-                return true
-            end
-            if conn.error then
-                return false, conn.error
-            elseif conn:eof() then
-                return false, "the other computer closed the connection"
-            elseif not shell.tick() then
-                return false, "interrupted"
-            elseif millis() > deadline then
-                return false, "timed out"
-            end
-        end
-    end
-    function r.line()
-        while true do
-            local nl = buf:find("\n", 1, true)
-            if nl then
-                local line = buf:sub(1, nl - 1)
-                buf = buf:sub(nl + 1)
-                return line
-            end
-            local ok, err = fill()
-            if not ok then
-                return nil, err
-            end
-        end
-    end
-    function r.bytes(n)
-        while #buf < n do
-            local ok, err = fill()
-            if not ok then
-                return nil, err
-            end
-        end
-        local data = buf:sub(1, n)
-        buf = buf:sub(n + 1)
-        return data
-    end
-    return r
-end
-
---- Asks the network who shares updates. A list of offers:
---- {address, build, version, host}, highest build first.
-local function discover(shell)
-    local udp, err = socket.udp(update.REPLY_PORT)
-    if not udp then
-        return nil, "cannot use UDP port " .. update.REPLY_PORT .. ": " .. tostring(err)
-    end
-    local ok, send_err = udp:sendto(nil, update.PORT, "luaos-update", "discover")
-    if not ok then
-        udp:close()
-        return nil, send_err
-    end
-    local offers, seen = {}, {}
-    local deadline = millis() + DISCOVER_SECONDS * 1000
-    while millis() < deadline do
-        local message = udp:receive()
-        while message do
-            if message[1] == "luaos-update" and message[2] == "offer" and not seen[message.from] then
-                seen[message.from] = true
-                offers[#offers + 1] = {
-                    address = message.from,
-                    protocol = tonumber(message[3]),
-                    build = tonumber(message[4]) or 0,
-                    version = tostring(message[5]),
-                    host = tostring(message[6])
-                }
-            end
-            message = udp:receive()
-        end
-        if not shell.tick() then
-            udp:close()
-            return nil, "interrupted"
-        end
-    end
-    udp:close()
-    table.sort(offers, function(a, b)
-        return a.build > b.build
-    end)
-    return offers
-end
-
 local function run(opts, shell)
     local mine = release.read("/") or {}
     local my_build = tonumber(mine.BUILD_ID) or 0
@@ -285,7 +231,7 @@ local function run(opts, shell)
         source = {address = address, host = opts.from, build = nil}
     else
         shell.print(":: Looking for updates on the network...")
-        local offers, err = discover(shell)
+        local offers, err = update.discover(shell)
         if not offers then
             return fail(err)
         end
@@ -314,25 +260,11 @@ local function run(opts, shell)
     end
 
     -- 2. The list of files.
-    local conn, cerr = socket.connect(source.address, update.PORT)
+    local conn, cerr = update.connect(source.address, shell)
     if not conn then
-        return fail("cannot connect to " .. source.host .. ": " .. tostring(cerr))
+        return fail(cerr == "interrupted" and cerr or ("cannot connect to " .. source.host .. ": " .. tostring(cerr)))
     end
-    local deadline = millis() + TIMEOUT_SECONDS * 1000
-    while conn:connecting() do
-        if not shell.tick() then
-            conn:close()
-            return command.INTERRUPTED
-        end
-        if millis() > deadline then
-            conn:close()
-            return fail("connecting to " .. source.host .. " timed out")
-        end
-    end
-    if conn.error then
-        return fail("cannot connect to " .. source.host .. ": " .. conn.error)
-    end
-    local r = reader(conn, shell)
+    local r = update.reader(conn, shell)
     local function abort(message)
         conn:close()
         return fail(message)
@@ -375,21 +307,15 @@ local function run(opts, shell)
     local originals = {} -- settings files as the new build ships them
     for i, entry in ipairs(manifest) do
         conn:send("GET " .. entry.path .. "\n")
-        local line, lerr = r.line()
-        local encoding, length = (line or ""):match("^DATA (%a+) (%d+)$")
-        if not encoding then
-            return abort(line and (entry.path .. ": " .. line) or lerr)
-        end
-        local payload, perr = r.bytes(tonumber(length))
-        if not payload then
-            return abort(perr)
-        end
-        local data = update.decode(encoding, payload)
-        if not data or #data ~= entry.size then
-            return abort(entry.path .. " arrived damaged (" .. (data and #data or "?") .. " of " .. entry.size .. " bytes)")
+        local data, derr = update.receive(r, entry.size, entry.path)
+        if not data then
+            return abort(derr)
         end
         local current = files.read(entry.path)
         local change
+        if update.isLocal(entry.path) then
+            current = data -- a package's file here (see lib/pkg.lua): pacman looks after it
+        end
         if update.isConfig(entry.path) then
             -- Settings: pacman's rules (see update.configChange).
             originals[entry.path] = data

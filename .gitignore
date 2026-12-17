@@ -15,3 +15,9 @@
 /rootfs/etc/hostname
 # Each computer's own services (systemctl enable, your own units)
 /rootfs/etc/systemd/
+# Packages installed on the dev computer itself (pacman -S), and their records
+/rootfs/var/lib/*
+/rootfs/var/cache/*
+/rootfs/bin/nc.lua
+/rootfs/bin/ogg123.lua
+/rootfs/usr/share/sounds/

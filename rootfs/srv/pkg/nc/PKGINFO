@@ -1,0 +1,3 @@
+pkgname = nc
+pkgver = 1.0-1
+pkgdesc = Netcat: TCP and UDP connections from the shell (like openbsd-netcat)
