@@ -8,7 +8,8 @@
 --   Description=Listen for messages on port 4000
 --
 --   [Service]
---   ExecStart=nc -lk 4000        any Lua-OS command line
+--   ExecStart=nc -lk 4000        any Lua-OS command line, or a script
+--                                (ExecStart=/root/pump.sh, or sh -c '...')
 --   Restart=on-failure           no (default), on-failure or always
 --   RestartSec=1                 seconds to wait before restarting
 --   WorkingDirectory=/root       default /
@@ -245,6 +246,11 @@ local function serviceApi(self, unit)
         coroutine.yield()
         return not (unit.stopping or unit.signaled)
     end
+    --- True once it should stop (without waiting, unlike tick()).
+    function api.stopped()
+        return (unit.stopping or unit.signaled ~= nil) == true
+    end
+    api.pid = unit.pid
     function api.sleep(seconds)
         local deadline = millis() + seconds * 1000
         while millis() < deadline do
@@ -281,6 +287,10 @@ local function findCommand(word, cwd)
         return nil
     end
     local path = "/bin/" .. word .. ".lua"
+    if filesystem.isFile(path) then
+        return path
+    end
+    path = "/bin/" .. word -- a script in /bin
     return filesystem.isFile(path) and path or nil
 end
 
@@ -322,6 +332,10 @@ local function spawn(self, unit)
     unit.state, unit.sub = "active", "running"
     local api = serviceApi(self, unit)
     unit.co = coroutine.create(function()
+        if not path:match("%.lua$") then
+            -- A script (ExecStart=/root/pump.sh): run it with sh.
+            return require("sh/exec").shCommand({path, table.unpack(args)}, api)
+        end
         local cmd = filesystem.doFile(path)
         if type(cmd) == "table" and cmd.execute then
             return cmd:execute(args, api)

@@ -1,0 +1,5 @@
+# /etc/profile: run by the shell when it starts, then ~/.profile if there
+# is one. Put what every session should have here: variables (export
+# NAME=value), functions, or commands to run at start.
+
+export EDITOR=nano

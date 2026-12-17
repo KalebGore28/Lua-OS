@@ -1,12 +1,22 @@
 -- /bin/sh.lua
 -- The shell: a prompt on the screen that runs commands found in $PATH.
 --
--- Command lines are split into words much like bash does:
+-- The language is POSIX sh's (lib/sh: parse.lua reads it, expand.lua
+-- expands words, exec.lua runs it), the same for typed lines and scripts:
 --   'single quotes'   everything inside is literal
---   "double quotes"   spaces are kept; $VAR is still expanded
+--   "double quotes"   spaces are kept; $VAR and $(...) are still expanded
 --   \x                the next character is literal (outside single quotes)
---   $NAME ${NAME} $?  shell variables ($? is the last exit status)
---   ~  ~/path         at the start of a word: $HOME
+--   $NAME ${NAME} $?  variables ($? is the last exit status); NAME=value
+--   $(cmd) $((1+2))   a command's output; arithmetic
+--   ~  *.lua          $HOME; file names
+--   a; b   a && b   a || b   ! a       one after another; b if a worked; if
+--                                     it failed; the opposite status
+--   if/then/elif/else/fi  while/until/do/done  for x in ...; do ...; done
+--   case $x in a|b) ...;; *) ...;; esac   name() { ...; }   { ...; }  ( ... )
+-- A line that isn't finished (an open quote, if without fi, a line ending
+-- in | or &&) asks for more with "> ", like bash. Ctrl+C cancels it.
+-- Scripts: sh FILE, sh -c 'COMMANDS', ./script.sh, or a script in $PATH.
+-- At start, /etc/profile and ~/.profile run, if they exist.
 --
 -- Output redirection works like bash's: "command > FILE" writes what the
 -- command prints to FILE (emptying it first), ">> FILE" adds to the end,
@@ -115,291 +125,6 @@ local STATUS_TAGS = {
 local MAX_LINES = 1000 -- scrollback kept in memory
 local MAX_HISTORY = 100 -- command lines kept for Up/Down
 
---- Splits a command line into words, expanding variables and ~.
----@param line string
----@param vars table shell variables
----@return string[]
-local function splitWords(line, vars)
-    local words = {}
-    local word, inWord, quoted = {}, false, false
-    local i, n = 1, #line
-
-    -- Expands the variable whose "$" is at position i. Returns its value
-    -- and how many characters it used.
-    local function expand()
-        local name, len
-        local c = line:sub(i + 1, i + 1)
-        if c == "{" then
-            local close = line:find("}", i + 2, true)
-            if close then
-                name, len = line:sub(i + 2, close - 1), close - i + 1
-            end
-        elseif c == "?" then
-            name, len = "?", 2
-        else
-            name = line:match("^[%a_][%w_]*", i + 1)
-            len = name and #name + 1
-        end
-        if not name then
-            return "$", 1
-        end
-        return tostring(vars[name] or ""), len
-    end
-
-    local function finish()
-        -- Like bash, an unquoted word that expands to nothing disappears.
-        if inWord then
-            local text = concat(word)
-            if text ~= "" or quoted then
-                insert(words, text)
-            end
-        end
-        word, inWord, quoted = {}, false, false
-    end
-
-    while i <= n do
-        local c = line:sub(i, i)
-        if c == "'" then
-            local close = line:find("'", i + 1, true) or n + 1
-            insert(word, line:sub(i + 1, close - 1))
-            inWord, quoted = true, true
-            i = close + 1
-        elseif c == '"' then
-            inWord, quoted = true, true
-            i = i + 1
-            while i <= n and line:sub(i, i) ~= '"' do
-                local d = line:sub(i, i)
-                if d == "\\" and line:sub(i + 1, i + 1):match('[%$"\\]') then
-                    insert(word, line:sub(i + 1, i + 1))
-                    i = i + 2
-                elseif d == "$" then
-                    local value, len = expand()
-                    insert(word, value)
-                    i = i + len
-                else
-                    insert(word, d)
-                    i = i + 1
-                end
-            end
-            i = i + 1
-        elseif c == "\\" then
-            insert(word, line:sub(i + 1, i + 1))
-            inWord, quoted = true, true
-            i = i + 2
-        elseif c == "$" then
-            local value, len = expand()
-            insert(word, value)
-            inWord = true
-            i = i + len
-        elseif c:match("%s") then
-            finish()
-            i = i + 1
-        elseif c == "~" and not inWord and (i == n or line:sub(i + 1, i + 1):match("[/%s]")) then
-            insert(word, vars.HOME or "~")
-            inWord = true
-            i = i + 1
-        else
-            insert(word, c)
-            inWord = true
-            i = i + 1
-        end
-    end
-    finish()
-    return words
-end
-
---- Takes the redirections (> FILE, >> FILE and < FILE) out of a command
---- line, as bash does before splitting it into words. A quoted or escaped
---- > or < is left alone. Returns the rest of the line and the redirections
---- {{append = bool, input = bool, fd = 1 or 2, dup = 1 or 2, target = text}},
---- or nil and a syntax error. "2>" redirects errors (fd 2); ">&2" and
---- "2>&1" (dup) send one stream where the other goes.
-local function takeRedirects(line)
-    local rest, redirects = {}, {}
-    local i, n = 1, #line
-    local quote = nil
-    while i <= n do
-        local c = line:sub(i, i)
-        if quote then
-            insert(rest, c)
-            if c == quote then
-                quote = nil
-            elseif c == "\\" and quote == '"' and i < n then
-                insert(rest, line:sub(i + 1, i + 1))
-                i = i + 1
-            end
-            i = i + 1
-        elseif c == "\\" then
-            insert(rest, line:sub(i, i + 1))
-            i = i + 2
-        elseif c == "'" or c == '"' then
-            quote = c
-            insert(rest, c)
-            i = i + 1
-        elseif c == ">" or c == "<" then
-            local input = c == "<"
-            local fd = 1
-            if not input and rest[#rest] == "2" and (#rest == 1 or rest[#rest - 1]:match("^%s$")) then
-                fd = 2 -- "2>": the errors
-                remove(rest)
-            end
-            local append = not input and line:sub(i + 1, i + 1) == ">"
-            i = i + (append and 2 or 1)
-            local dup = not input and line:sub(i, i) == "&" and tonumber(line:sub(i + 1, i + 1))
-            if dup == 1 or dup == 2 then
-                insert(redirects, {fd = fd, dup = dup})
-                insert(rest, " ")
-                i = i + 2
-                goto continue
-            end
-            while i <= n and line:sub(i, i):match("%s") do
-                i = i + 1
-            end
-            -- The target is one word; quotes are allowed in it.
-            local start, q = i, nil
-            while i <= n do
-                local d = line:sub(i, i)
-                if q then
-                    if d == q then
-                        q = nil
-                    elseif d == "\\" and q == '"' then
-                        i = i + 1
-                    end
-                elseif d == "'" or d == '"' then
-                    q = d
-                elseif d == "\\" then
-                    i = i + 1
-                elseif d:match("[%s<>&|;]") then
-                    break
-                end
-                i = i + 1
-            end
-            local target = line:sub(start, i - 1)
-            if target == "" then
-                local token = line:sub(i, i)
-                return nil, "syntax error near unexpected token `" .. (token == "" and "newline" or token) .. "'"
-            end
-            insert(redirects, {append = append, input = input, fd = fd, target = target})
-            insert(rest, " ")
-        else
-            insert(rest, c)
-            i = i + 1
-        end
-        ::continue::
-    end
-    return concat(rest), redirects
-end
-
---- Where a redirected command's output goes: a file. print() and
---- printSpans() write lines to it (colours dropped); close() finishes it.
-local function fileSink(f)
-    local sink = {}
-    function sink.print(...)
-        local parts = {}
-        for i = 1, select("#", ...) do
-            parts[i] = tostring((select(i, ...)))
-        end
-        f:write(concat(parts, " ") .. "\n")
-    end
-    function sink.printSpans(spans)
-        local parts = {}
-        for i, span in ipairs(spans) do
-            parts[i] = tostring(span[1])
-        end
-        f:write(concat(parts) .. "\n")
-    end
-    function sink.close()
-        pcall(f.close, f)
-    end
-    return sink
-end
-
---- Where output goes when it is sent to the screen on purpose (">&2"):
---- set up per shell, see screenSink below.
-local SCREEN = {}
-
---- Splits a command line at each | outside quotes, like bash. Returns the
---- commands' text, or nil and a syntax error.
-local function splitPipeline(line)
-    local parts, start, quote = {}, 1, nil
-    local i, n = 1, #line
-    while i <= n do
-        local c = line:sub(i, i)
-        if quote then
-            if c == quote then
-                quote = nil
-            elseif c == "\\" and quote == '"' then
-                i = i + 1
-            end
-        elseif c == "\\" then
-            i = i + 1
-        elseif c == "'" or c == '"' then
-            quote = c
-        elseif c == "|" then
-            if line:sub(i + 1, i + 1) == "|" then
-                return nil, "|| is not supported yet"
-            end
-            insert(parts, line:sub(start, i - 1))
-            start = i + 1
-        end
-        i = i + 1
-    end
-    insert(parts, line:sub(start))
-    if #parts > 1 then
-        for _, part in ipairs(parts) do
-            if not part:match("%S") then
-                return nil, "syntax error near unexpected token `|'"
-            end
-        end
-    end
-    return parts
-end
-
---- A pipe: the lines one command prints (print, printSpans and close, like
---- fileSink) wait in memory until the next command reads them with
---- readLine(). `broken` is set when the reader has ended; what is printed
---- after that is dropped.
-local function newPipe()
-    local pipe = {closed = false, broken = false}
-    local queue, first, last = {}, 1, 0
-    local function add(text)
-        if pipe.broken then
-            return
-        end
-        for line in (text .. "\n"):gmatch("(.-)\n") do
-            last = last + 1
-            queue[last] = line
-        end
-    end
-    function pipe.print(...)
-        local parts = {}
-        for i = 1, select("#", ...) do
-            parts[i] = tostring((select(i, ...)))
-        end
-        add(concat(parts, " "))
-    end
-    function pipe.printSpans(spans)
-        local parts = {}
-        for i, span in ipairs(spans) do
-            parts[i] = tostring(span[1])
-        end
-        add(concat(parts))
-    end
-    function pipe.close()
-        pipe.closed = true
-    end
-    --- The next line; nil if none is waiting yet; nil, true at the end.
-    function pipe.readLine()
-        if first <= last then
-            local line = queue[first]
-            queue[first], first = nil, first + 1
-            return line
-        end
-        return nil, pipe.closed
-    end
-    return pipe
-end
-
 --- Resolves "." and ".." in an absolute path.
 local function normalize(path)
     local parts = {}
@@ -432,7 +157,11 @@ local function hostname()
     return require("network"):hostname()
 end
 
-return function(process)
+return function(process, api)
+    if type(process) == "table" and type(api) == "table" and api.print then
+        -- Run as a command (sh FILE, sh -c '...'), not as the login shell.
+        return require("sh/exec").shCommand(process, api)
+    end
     local gpuLib = require("gpu")
     -- The shell in the process table: a login shell on tty1. Like an
     -- interactive bash it ignores TERM, INT and HUP; it can't be killed or
@@ -464,6 +193,7 @@ return function(process)
 
     local lines = {} -- output so far: each line is a list of {text, color}, cut to the screen width
     local input = "" -- the line being typed
+    local pending = nil -- an unfinished command (if without fi...), waiting for more lines
     local history, history_pos = {}, nil
     local dirty = true -- the screen needs redrawing
     local scroll = 0 -- how many lines the view is scrolled up from the bottom
@@ -488,7 +218,6 @@ return function(process)
     local refresh, handleEvent -- defined further down
     local addJob, newJob, waitForeground, closeOutputs -- the job functions below
     local signalJob, signalStage -- kill, below
-    local openRedirect, openInput -- for > >> and <, below
 
     local shell = {
         width = width,
@@ -507,6 +236,9 @@ return function(process)
 
     --- The prompt, like Arch's default: [user@host folder]# for root.
     local function prompt()
+        if pending then
+            return "> " -- the rest of an unfinished command, like bash's PS2
+        end
         local env = shell.env
         local folder
         if env.PWD == env.HOME then
@@ -627,20 +359,6 @@ return function(process)
         return true
     end
 
-    --- Finds a command's file in $PATH, or returns nil.
-    local function findCommand(name)
-        if name == "sh" or not name:match("^[%w_%-%.]+$") then
-            return nil
-        end
-        for dir in (shell.env.PATH or ""):gmatch("[^:]+") do
-            local path = dir .. "/" .. name .. ".lua"
-            if filesystem.isFile(path) then
-                return path
-            end
-        end
-        return nil
-    end
-
     -- Commands built into the shell, because they change the shell itself.
     local builtins = {}
 
@@ -656,6 +374,12 @@ return function(process)
         for name in pairs(builtins) do
             seen[name] = true
             insert(names, name)
+        end
+        for name in pairs(require("sh/exec").builtins) do
+            if not seen[name] then
+                seen[name] = true
+                insert(names, name)
+            end
         end
         for dir in (shell.env.PATH or ""):gmatch("[^:]+") do
             if filesystem.isDir(dir) then
@@ -769,10 +493,10 @@ return function(process)
     --- its commands out of the process table.
     function closeOutputs(job)
         for _, stage in ipairs(job.stages or {}) do
-            if stage.out and stage.out ~= SCREEN then
+            if stage.out then
                 stage.out.close()
             end
-            if stage.err and stage.err ~= stage.out and stage.err ~= SCREEN then
+            if stage.err and stage.err ~= stage.out then
                 stage.err.close()
             end
             if stage.pid then
@@ -877,16 +601,25 @@ return function(process)
 
         -- Output goes to the screen, or to the file (> or >>) or pipe (|).
         function api.isatty()
-            return stage.out == nil or stage.out == SCREEN
+            return stage.out == nil
         end
 
         --- The sink for output (nil: the screen).
         local function sink(which)
-            local s = stage[which]
-            if s == SCREEN then
-                return nil
-            end
-            return s
+            return stage[which]
+        end
+
+        -- NAME=value before a command: just for it.
+        if stage.env then
+            api.env = setmetatable(stage.env, {__index = shell.env})
+        end
+        api.tty = "tty1"
+        api.pid = stage.pid
+
+        --- True after Ctrl+C or kill (without waiting, unlike tick()).
+        function api.stopped()
+            local out = sink("out")
+            return (job.interrupted or job.killed or stage.interrupted or stage.killed or (out and out.broken)) == true
         end
 
         function api.print(...)
@@ -921,8 +654,7 @@ return function(process)
         --- one's output has ended (SIGPIPE on Linux).
         function api.tick()
             coroutine.yield()
-            local out = sink("out")
-            return not (job.interrupted or job.killed or stage.interrupted or stage.killed or (out and out.broken))
+            return not api.stopped()
         end
 
         function api.sleep(seconds)
@@ -994,29 +726,12 @@ return function(process)
         return api
     end
 
-    --- Runs one command of a job, in its own coroutine.
+    --- Runs one command of a job, in its own coroutine: a .lua command, or
+    --- a function from lib/sh/exec.lua (a built-in in a pipeline, a script,
+    --- a compound command, "command not found").
     local function runStage(stage)
-        if not stage.name then
-            return 0 -- only redirections, like "> FILE | cat"
-        elseif stage.builtin then
-            -- Built-ins print with shell.print: send that where this
-            -- command's output goes while it runs.
-            local saved = {shell.print, shell.printSpans, shell.isatty, shell.eprint}
-            if stage.out and stage.out ~= SCREEN then
-                shell.print, shell.printSpans, shell.isatty = stage.api.print, stage.api.printSpans, stage.api.isatty
-            end
-            if stage.err and stage.err ~= SCREEN then
-                shell.eprint = stage.api.eprint
-            end
-            local ok, status = pcall(builtins[stage.name], stage.words)
-            shell.print, shell.printSpans, shell.isatty, shell.eprint = saved[1], saved[2], saved[3], saved[4]
-            if not ok then
-                error(status, 0)
-            end
-            return status
-        elseif not stage.path then
-            shell.print(stage.name .. ": command not found")
-            return 127
+        if stage.fn then
+            return stage.fn(stage.api)
         end
         local cmd = filesystem.doFile(stage.path)
         if type(cmd) == "table" and cmd.execute then
@@ -1045,6 +760,7 @@ return function(process)
             -- Every command has its own PID, as if forked; the job's is
             -- the last one's, as bash shows for a pipeline.
             stage.pid = processLib:newPid()
+            stage.api.pid = stage.pid
             job.pid = stage.pid
             local args = {stage.name or "sh"}
             for _, word in ipairs(stage.words) do
@@ -1092,10 +808,10 @@ return function(process)
                             end
                             -- The next command reads to the end; the one
                             -- before is told to stop.
-                            if stage.out and stage.out ~= SCREEN then
+                            if stage.out then
                                 stage.out.close()
                             end
-                            if stage.err and stage.err ~= stage.out and stage.err ~= SCREEN then
+                            if stage.err and stage.err ~= stage.out then
                                 stage.err.close()
                             end
                             if stage.input then
@@ -1320,7 +1036,7 @@ return function(process)
         if signal == "KILL" then
             stage.done, stage.status, stage.co = true, 137, nil
             processLib.unregister(stage.pid)
-            if stage.out and stage.out ~= SCREEN then
+            if stage.out then
                 stage.out.close()
             end
             if stage.input then
@@ -1337,137 +1053,187 @@ return function(process)
         return true
     end
 
-    --- Runs the commands of one line (one, or several joined by |) and
-    --- returns the exit status. With `background` (a line ending in &) it
-    --- starts them as a job and returns.
-    local function runLine(stages, line, background)
-        for _, stage in ipairs(stages) do
-            stage.name = remove(stage.words, 1)
-            if stage.name then
-                stage.builtin = builtins[stage.name] ~= nil
-                stage.path = not stage.builtin and findCommand(stage.name) or nil
-            end
-        end
-        if #stages > 1 then
-            local job = newJob(line, stages)
-            if background then
-                addJob(job)
-                shell.print(("[%d] %d"):format(job.id, job.pid))
-                return 0
-            end
-            return waitForeground(job)
-        end
+    ---------------------------------------------------------------------
+    -- The shell language (lib/sh): typed lines run in this context. Its
+    -- variables are shell.env; pipelines become jobs (below).
 
-        -- One command: a built-in runs straight away (cd, fg and the rest
-        -- change the shell itself).
-        local words, output, name = stages[1].words, stages[1].out, stages[1].name
-        if output == SCREEN then
-            output = nil -- ">&2": errors are on the screen, so the output is too
+    local parse = require("sh/parse")
+    local exec = require("sh/exec")
+
+    -- Variables commands and scripts started from here see (export).
+    shell.exported = {}
+    for name in pairs(shell.env) do
+        if name ~= "?" then
+            shell.exported[name] = true
         end
-        local errors = stages[1].err ~= SCREEN and stages[1].err or nil
-        local function closeFiles()
-            if output then
-                output.close()
-            end
-            if errors and errors ~= output then
-                errors.close()
-            end
+    end
+
+    local host = {interactive = true, builtins = {}}
+    local ctx = exec.newContext({
+        vars = shell.env,
+        exported = shell.exported,
+        host = host,
+        positional = {[0] = "sh"},
+        pid = process and process.pid,
+        interactive = true
+    })
+    local running = false -- a typed line is running (for Ctrl+C)
+
+    local screenOut = {
+        screen = true,
+        tty = true,
+        print = function(...)
+            shell.print(...)
+        end,
+        printSpans = function(spans)
+            shell.printSpans(spans)
+        end,
+        close = function()
         end
-        if builtins[name] then
-            if not output and not errors then
-                return builtins[name](words)
-            end
-            local print, printSpans, isatty, eprint = shell.print, shell.printSpans, shell.isatty, shell.eprint
-            if output then
-                shell.print, shell.printSpans = output.print, output.printSpans
+    }
+    local screenErr = {
+        screen = true,
+        print = function(...)
+            shell.eprint(...)
+        end,
+        printSpans = function(spans)
+            shell.printSpans(spans)
+        end,
+        close = function()
+        end
+    }
+    function host.screenOut()
+        return screenOut
+    end
+    function host.screenErr()
+        return screenErr
+    end
+    function host.input()
+        return nil -- the keyboard: only a job can read it
+    end
+    function host.resolve(_, path)
+        return shell.resolve(path)
+    end
+    function host.setCwd(_, path)
+        return shell.setCwd(path)
+    end
+    --- Lets the screen and the background jobs run (a long loop typed at
+    --- the prompt). False after Ctrl+C.
+    function host.idle(c)
+        resumeJobs()
+        refresh()
+        coroutine.yield()
+        pumpEvents()
+        return not c.interrupted
+    end
+
+    --- How a command shows in jobs: as typed.
+    local function describe(cmd)
+        return cmd.shown or exec.describe(cmd)
+    end
+
+    --- Runs a pipeline as a job: in the foreground (waiting for it) or in
+    --- the background (&).
+    function host.runPipeline(c, commands, background, prepared)
+        local generic, err = exec.buildStages(c, commands, prepared)
+        if not generic then
+            c:eprint("sh: " .. err)
+            return 1
+        end
+        local stages, shown = {}, {}
+        for k, g in ipairs(generic) do
+            stages[k] = {
+                name = g.name,
+                words = g.args or {},
+                path = g.kind == "lua" and g.path or nil,
+                fn = g.fn,
+                out = not g.io.out.screen and g.io.out or nil,
+                err = not g.io.err.screen and g.io.err or nil,
+                input = g.io.input,
+                env = g.env
+            }
+            shown[k] = describe(commands[k])
+        end
+        local job = newJob(concat(shown, " | "), stages)
+        if background then
+            addJob(job)
+            shell.print(("[%d] %d"):format(job.id, job.pid))
+            c.lastBg = job.pid
+            return 0
+        end
+        local status = waitForeground(job)
+        if job.interrupted then
+            c.interrupted = true -- Ctrl+C ends the whole line, as in bash
+        end
+        c.last_yield = computer.millis()
+        return status
+    end
+
+    -- The shell's own built-ins, for the language: their output follows
+    -- redirections (jobs > file).
+    for name, fn in pairs(builtins) do
+        host.builtins[name] = function(c, args)
+            local out, err = c:outSink(), c:errSink()
+            local saved = {shell.print, shell.printSpans, shell.isatty, shell.eprint}
+            if not out.screen then
+                shell.print, shell.printSpans = out.print, out.printSpans
                 shell.isatty = function()
                     return false
                 end
             end
-            if errors then
-                shell.eprint = errors.print
+            if not err.screen then
+                shell.eprint = err.print
             end
-            local ok, status = pcall(builtins[name], words)
-            shell.print, shell.printSpans, shell.isatty, shell.eprint = print, printSpans, isatty, eprint
-            closeFiles()
+            local ok, status = pcall(fn, args)
+            shell.print, shell.printSpans, shell.isatty, shell.eprint = saved[1], saved[2], saved[3], saved[4]
             if not ok then
-                shell.print("sh: " .. name .. ": " .. tostring(status))
-                return 1
+                error(status, 0)
             end
             return status
         end
-
-        if not stages[1].path then
-            if errors then
-                errors.print(name .. ": command not found")
-            else
-                shell.print(name .. ": command not found")
+    end
+    -- exit: the login shell can't end (nothing would give a prompt back).
+    host.builtins.exit = function(c)
+        c:eprint("sh: exit: this is the login shell; use poweroff or reboot")
+        return 1
+    end
+    -- wait: until every background job has ended (Ctrl+C stops waiting).
+    host.builtins.wait = function(c)
+        while true do
+            local any = false
+            for _, job in pairs(jobs) do
+                if job.state == "Running" then
+                    any = true
+                end
             end
-            closeFiles()
-            return 127
+            if not any then
+                return 0
+            end
+            if not host.idle(c) then
+                return 130
+            end
         end
-
-        local job = newJob(line, stages)
-        if background then
-            addJob(job)
-            shell.print(("[%d] %d"):format(job.id, job.pid))
-            return 0
-        end
-        return waitForeground(job)
     end
 
-    --- Opens the file of one redirection. Returns the file, or nil and an
-    --- error like bash's.
-    function openRedirect(redirect)
-        local names = splitWords(redirect.target, shell.env)
-        if #names ~= 1 then
-            return nil, redirect.target .. ": ambiguous redirect"
+    --- Runs typed text in the shell's context. Returns the exit status.
+    local function runSource(source)
+        local tree, err = parse.parse(source)
+        if not tree then
+            shell.eprint("sh: " .. err)
+            return 2
         end
-        local path = shell.resolve(names[1])
-        if path == "/dev/null" then
-            -- FicsIt-Networks' /dev holds the drives; /dev/null is the shell's.
-            return {write = function() end, close = function() end}
+        ctx.interrupted, ctx.last_yield = false, computer.millis()
+        running = true
+        local ok, status = pcall(exec.runTop, ctx, tree)
+        running = false
+        if not ok then
+            shell.eprint("sh: " .. tostring(status))
+            log.warn("shell", "'", source, "' failed: ", status)
+            status = 1
         end
-        if filesystem.isDir(path) then
-            return nil, names[1] .. ": Is a directory"
-        end
-        -- "a" may not create a file, so a new file is opened with "w".
-        -- Binary mode ("b"): text mode would write each "\n" as "\r\n".
-        local mode = redirect.append and filesystem.isFile(path) and "ab" or "wb"
-        local ok, f = pcall(filesystem.open, path, mode)
-        if not ok or not f then
-            return nil, names[1] .. ": No such file or directory"
-        end
-        return f
-    end
-
-    --- Opens the file of a < redirection: a closed pipe holding its lines.
-    --- Returns it, or nil and an error like bash's.
-    function openInput(redirect)
-        local names = splitWords(redirect.target, shell.env)
-        if #names ~= 1 then
-            return nil, redirect.target .. ": ambiguous redirect"
-        end
-        local path = shell.resolve(names[1])
-        if path == "/dev/null" then
-            local empty = newPipe()
-            empty.close()
-            return empty
-        end
-        if filesystem.isDir(path) then
-            return nil, names[1] .. ": Is a directory"
-        end
-        local data = require("files").read(path)
-        if not data then
-            return nil, names[1] .. ": No such file or directory"
-        end
-        local pipe = newPipe()
-        data = data:gsub("\r\n", "\n")
-        if data ~= "" then
-            pipe.print((data:gsub("\n$", "")))
-        end
-        pipe.close()
-        return pipe
+        ctx.status = status
+        shell.env["?"] = status
+        return status
     end
 
     local function run(line)
@@ -1479,108 +1245,30 @@ return function(process)
             end
         end
         history_pos = nil
+        local source = pending and (pending .. "\n" .. line) or line
+        local tree, err, incomplete = parse.parse(source)
+        if not tree and incomplete then
+            pending = source -- ask for the rest with "> "
+            return
+        end
+        pending = nil
+        if not tree then
+            shell.eprint("sh: " .. err)
+            ctx.status, shell.env["?"] = 2, 2
+            return
+        end
+        if #tree.items > 0 then
+            runSource(source)
+        end
+    end
 
-        -- A trailing & (not &&, not escaped) runs the command in the background.
-        local command_line, background = line, false
-        local before = line:match("^(.-)%s*&%s*$")
-        if before and not before:match("[&\\]$") then
-            command_line, background = before, true
-        end
-        local parts, err = splitPipeline(command_line)
-        if not parts then
-            shell.print("sh: " .. err)
-            shell.env["?"] = 2
-            return
-        end
-        -- Each command's words and redirections. Files are opened like
-        -- bash: each is created (or emptied for >); the last one of each
-        -- kind is used.
-        local stages, opened = {}, {}
-        local function fail(message, status)
-            for _, sink in ipairs(opened) do
-                sink.close()
-            end
-            shell.print("sh: " .. message)
-            shell.env["?"] = status
-        end
-        for k, part in ipairs(parts) do
-            local stripped, redirects = takeRedirects(part)
-            if not stripped then
-                return fail(redirects, 2)
-            end
-            local stage = {words = splitWords(stripped, shell.env)}
-            -- In order, like bash: "> f 2>&1" sends both to f, "2>&1 > f"
-            -- sends errors where the output went before (the screen or
-            -- the pipe). "stdout" stands for the pipe or screen until the
-            -- pipes are made below.
-            local which = {"out", "err"}
-            for _, redirect in ipairs(redirects) do
-                if redirect.input then
-                    local pipe, problem = openInput(redirect)
-                    if not pipe then
-                        return fail(problem, 1)
-                    end
-                    stage.input = pipe
-                elseif redirect.dup then
-                    local from, to = which[redirect.fd], which[redirect.dup]
-                    local target = stage[to]
-                    if target == nil then
-                        target = to == "out" and "stdout" or SCREEN
-                    end
-                    stage[from] = target
-                else
-                    local f, problem = openRedirect(redirect)
-                    if not f then
-                        return fail(problem, 1)
-                    end
-                    stage[which[redirect.fd]] = fileSink(f)
-                    insert(opened, stage[which[redirect.fd]])
-                end
-            end
-            if stage.out == "stdout" then
-                stage.out = nil -- "2>&1 >&2"-like loops end at the screen
-            end
-            stages[k] = stage
-            stage.redirected = #redirects > 0
-        end
-        if #stages == 1 and #stages[1].words == 0 then
-            if stages[1].redirected then
-                -- "> file" alone just creates (or empties) the file.
-                for _, which in ipairs({"out", "err"}) do
-                    if stages[1][which] and stages[1][which] ~= SCREEN then
-                        stages[1][which].close()
-                    end
-                end
-                shell.env["?"] = 0
-            elseif background then
-                shell.print("sh: syntax error near unexpected token `&'")
-                shell.env["?"] = 2
-            end
-            return
-        end
-        -- Join the commands with pipes. A command whose output already goes
-        -- to a file sends nothing down the pipe, as in bash.
-        for k, stage in ipairs(stages) do
-            local pipe = k < #stages and newPipe() or nil
-            if pipe then
-                local used = false
-                if not stage.out then
-                    stage.out, used = pipe, true
-                end
-                if stage.err == "stdout" then
-                    stage.err, used = pipe, true
-                end
-                if not used then
-                    pipe.close()
-                end
-                if not stages[k + 1].input then
-                    stages[k + 1].input = pipe
-                end
-            elseif stage.err == "stdout" then
-                stage.err = stage.out -- the last command: where its output goes
+    --- Runs /etc/profile and ~/.profile, like a login shell.
+    local function profile()
+        for _, file in ipairs({"/etc/profile", (shell.env.HOME or "/root") .. "/.profile"}) do
+            if filesystem.isFile(file) then
+                runSource(". " .. exec.quote(file))
             end
         end
-        shell.env["?"] = runLine(stages, (command_line:gsub("^%s+", "")), background)
     end
 
     --- Draws one row. A one-colour row is written once at full width (the
@@ -1802,10 +1490,15 @@ return function(process)
                 shell.print("^C")
             end
             fg.interrupted = true
+        elseif running then
+            -- A typed loop of built-ins: stop it.
+            shell.print("^C")
+            ctx.interrupted = true
         else
             shell.print(prompt() .. input .. "^C")
-            input, history_pos = "", nil
+            input, history_pos, pending = "", nil, nil
             shell.env["?"] = 130
+            ctx.status = 130
         end
         scroll = 0
         dirty = true
@@ -1933,6 +1626,7 @@ return function(process)
     end
 
     greet()
+    profile()
     while true do
         pumpEvents()
         resumeJobs() -- background jobs run while the prompt waits

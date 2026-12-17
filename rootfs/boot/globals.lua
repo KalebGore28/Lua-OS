@@ -2,7 +2,9 @@
 -- Sets up require() for the OS's own libraries, the replacement standard
 -- libraries, and fixes for API differences between FicsIt-Networks versions.
 
--- require("name") loads /lib/name.lua once and caches what it returns.
+-- require("name") loads /lib/name.lua once and caches what it returns. As in
+-- standard Lua, dots are folders: require("sh.exec") and require("sh/exec")
+-- both load /lib/sh/exec.lua.
 local require = {
     cached_lib = {},
     dir = "/lib/"
@@ -14,7 +16,7 @@ setmetatable(require, {
         if cached ~= nil then
             return cached
         end
-        local path = rawget(self, "dir") .. name .. ".lua"
+        local path = rawget(self, "dir") .. tostring(name):gsub("%.", "/") .. ".lua"
         if not filesystem.isFile(path) then
             error("module '" .. tostring(name) .. "' not found at " .. path, 2)
         end
