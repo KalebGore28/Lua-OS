@@ -245,8 +245,8 @@ function install.run(opts, shell)
     end
     local tick = files.ticker(shell)
     for _, entry in ipairs(files.list(target)) do
-        files.removeTree(files.join(target, entry))
-        if tick() == false then
+        local _, stopped = files.removeTree(files.join(target, entry), tick)
+        if stopped then
             return stop("stopped while erasing: " .. dev.name .. " is incomplete")
         end
     end
@@ -284,9 +284,17 @@ function install.run(opts, shell)
     end
     for _, dir in ipairs(EMPTY) do
         local path = files.join(target, dir)
-        if not filesystem.isDir(path) and not files.mkdir(path) then
-            hooks.error("cannot create directory '" .. path .. "'")
+        if not filesystem.isDir(path) then
+            if tick() == false then
+                return stop("stopped while copying: " .. dev.name .. " is incomplete")
+            end
+            if not files.mkdir(path) then
+                hooks.error("cannot create directory '" .. path .. "'")
+            end
         end
+    end
+    if name and tick() == false then
+        return stop("stopped while copying: " .. dev.name .. " is incomplete")
     end
     if name then
         local ok, f = pcall(filesystem.open, files.join(target, "etc/hostname"), "w")

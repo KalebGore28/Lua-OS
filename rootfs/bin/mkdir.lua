@@ -1,6 +1,7 @@
 -- bin/mkdir.lua
 -- mkdir [-pv] DIRECTORY...   creates folders, like coreutils mkdir.
 local command = require("command")
+local files = require("files")
 
 local mkdir = command("mkdir", "Create directories.")
 mkdir:argument("directory", "Directories to create."):args("*")
@@ -20,6 +21,7 @@ function mkdir.run(opts, shell)
         return command.FAILURE
     end
     local status = 0
+    local tick = files.ticker(shell) -- paced, see files.CHANGE_MS
     local function fail(name, why)
         shell.print("mkdir: cannot create directory '" .. name .. "': " .. why)
         status = command.FAILURE
@@ -38,6 +40,9 @@ function mkdir.run(opts, shell)
                     fail(name, "Not a directory")
                     break
                 elseif not filesystem.isDir(so_far) then
+                    if not tick() then
+                        return command.INTERRUPTED
+                    end
                     if not create(so_far) then
                         fail(name, "Permission denied")
                         break

@@ -5,7 +5,14 @@
 -- written here in chunks. Every FIN call gets all its arguments, as a
 -- missing one crashes the game.
 local files = {
-    CHUNK = 65536
+    CHUNK = 65536,
+    -- Bulk changes (cp -r, rm -r, the installer) make at most one change per
+    -- CHANGE_MS. FicsIt-Networks watches each drive's folder on the real disk
+    -- for changes into a 1024-byte buffer, enough for only about a dozen. A
+    -- burst of changes overflows it, and under Wine (CrossOver) FIN then
+    -- reads past the buffer and crashes the game; on Windows it misses
+    -- changes, and its view of the drive goes stale.
+    CHANGE_MS = 50
 }
 
 --- The last part of a path: "a/b/" -> "b".
@@ -25,6 +32,11 @@ end
 
 --- The names in a folder, sorted (an empty list if it can't be read).
 function files.list(path)
+    -- Check first: FIN logs a slow stack trace for every children() that
+    -- fails, even inside pcall.
+    if not filesystem.isDir(path) then
+        return {}
+    end
     local ok, children = pcall(filesystem.children, path)
     if not ok or type(children) ~= "table" then
         return {}
@@ -66,12 +78,21 @@ function files.mkdir(path)
     return ok and result ~= false
 end
 
---- Removes a file, or a folder and everything in it. True on success.
-function files.removeTree(path)
+--- Removes a file, or a folder and everything in it. `tick` (from
+--- files.ticker) paces the removals; when it returns false, removing stops.
+---@return boolean ok true if everything was removed
+---@return boolean|nil stopped true if tick() stopped it
+function files.removeTree(path, tick)
     if filesystem.isDir(path) then
         for _, child in ipairs(files.list(path)) do
-            files.removeTree(files.join(path, child))
+            local _, stopped = files.removeTree(files.join(path, child), tick)
+            if stopped then
+                return false, true
+            end
         end
+    end
+    if tick and tick() == false then
+        return false, true
     end
     local ok, result = pcall(filesystem.remove, path, false)
     return ok and result ~= false
@@ -81,11 +102,13 @@ end
 ---@return boolean ok
 ---@return string? why "read" or "write" when it failed
 function files.copyFile(from, to)
-    local ok, src = pcall(filesystem.open, from, "r")
+    -- Binary mode: in text mode FIN (on Windows) writes every "\n" as
+    -- "\r\n", which changes text files and breaks others (sounds).
+    local ok, src = pcall(filesystem.open, from, "rb")
     if not ok or not src then
         return false, "read"
     end
-    local ok2, dst = pcall(filesystem.open, to, "w")
+    local ok2, dst = pcall(filesystem.open, to, "wb")
     if not ok2 or not dst then
         pcall(src.close, src)
         return false, "write"
@@ -194,16 +217,21 @@ function files.ask(shell, question)
     end
 end
 
---- A tick() for copyTree: lets the screen update and Ctrl+C work during a
---- long copy, without waiting a game tick after every small file.
+--- A tick() for bulk changes: call it before each change. It waits so that
+--- changes are at least CHANGE_MS apart (see above), letting the screen
+--- update meanwhile. False once Ctrl+C was pressed.
 function files.ticker(shell)
-    local last = computer.millis()
+    local last = nil
     return function()
-        if computer.millis() - last < 50 then
-            return true
+        if last then
+            repeat
+                if not shell.tick() then
+                    return false
+                end
+            until computer.millis() - last >= files.CHANGE_MS
         end
         last = computer.millis()
-        return shell.tick()
+        return true
     end
 end
 

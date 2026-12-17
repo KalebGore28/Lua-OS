@@ -64,7 +64,10 @@ function mv.run(opts, shell)
                 fail("cannot overwrite non-directory '" .. dst_name .. "' with directory '" .. name .. "'")
                 return true
             end
-            if not files.removeTree(dst) then
+            local removed, stopped = files.removeTree(dst, files.ticker(shell))
+            if stopped then
+                return false
+            elseif not removed then
                 fail("cannot remove '" .. dst_name .. "': Permission denied")
                 return true
             end
@@ -88,7 +91,10 @@ function mv.run(opts, shell)
             if not copied then
                 return true
             end
-            if not files.removeTree(src) then
+            local removed, stopped = files.removeTree(src, hooks.tick)
+            if stopped then
+                return false
+            elseif not removed then
                 fail("cannot remove '" .. name .. "': Permission denied")
                 return true
             end

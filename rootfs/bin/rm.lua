@@ -25,8 +25,7 @@ local function removeOne(path)
 end
 
 local function isEmpty(path)
-    local ok, children = pcall(filesystem.children, path)
-    return ok and #children == 0
+    return #files.list(path) == 0
 end
 
 function rm.run(opts, shell)
@@ -40,12 +39,24 @@ function rm.run(opts, shell)
     end
     local status = 0
     local interactive = opts.i and not opts.force
+    -- Removals are paced (see files.CHANGE_MS); Ctrl+C stops them.
+    local tick, stopped = files.ticker(shell), false
+    local function paced(path)
+        if stopped or not tick() then
+            stopped = true
+            return false
+        end
+        return removeOne(path)
+    end
 
     local function ask(question)
         return files.ask(shell, question)
     end
 
     local function fail(name, why)
+        if stopped then
+            return
+        end
         shell.print("rm: cannot remove '" .. name .. "': " .. why)
         status = command.FAILURE
     end
@@ -58,7 +69,7 @@ function rm.run(opts, shell)
                     if interactive and not ask("rm: remove directory '" .. name .. "'?") then
                         return
                     end
-                    if removeOne(path) then
+                    if paced(path) then
                         if opts.verbose then
                             shell.print("removed directory '" .. name .. "'")
                         end
@@ -73,14 +84,16 @@ function rm.run(opts, shell)
             if interactive and not ask("rm: descend into directory '" .. name .. "'?") then
                 return
             end
-            local ok, children = pcall(filesystem.children, path)
-            for _, child in ipairs(ok and children or {}) do
+            for _, child in ipairs(files.list(path)) do
                 remove(name:gsub("/+$", "") .. "/" .. child, path .. "/" .. child)
+                if stopped then
+                    return
+                end
             end
             if interactive and not ask("rm: remove directory '" .. name .. "'?") then
                 return
             end
-            if removeOne(path) then
+            if paced(path) then
                 if opts.verbose then
                     shell.print("removed directory '" .. name .. "'")
                 end
@@ -100,7 +113,7 @@ function rm.run(opts, shell)
         if interactive and not ask("rm: remove regular file '" .. name .. "'?") then
             return
         end
-        if removeOne(path) then
+        if paced(path) then
             if opts.verbose then
                 shell.print("removed '" .. name .. "'")
             end
@@ -120,6 +133,9 @@ function rm.run(opts, shell)
             status = command.FAILURE
         else
             remove(name, path)
+        end
+        if stopped then
+            return command.INTERRUPTED
         end
     end
     return status
