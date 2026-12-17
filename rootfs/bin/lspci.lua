@@ -3,11 +3,12 @@
 --
 -- Slots are numbered in the order the cards were found. Screens and other
 -- things connected by network cable aren't PCI devices, so they aren't
--- listed here.
+-- listed here: lshw lists everything.
 local command = require("command")
 local devices = require("devices")
 
-local lspci = command("lspci", "List the PCI devices (cards in the computer case).")
+local lspci = command("lspci", "List the PCI devices (cards in the computer case).",
+    "Things connected by network cable aren't PCI devices: lshw lists them, and everything else.")
 lspci:flag("-k", "Show the kernel driver handling each device.")
 lspci:flag("-v --verbose", "Show more about each device (implies -k).")
 
