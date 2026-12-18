@@ -294,8 +294,25 @@ function circuits.refresh(self, force)
         return (a.number or math.huge) < (b.number or math.huge)
     end)
     for i, c in ipairs(found) do
+        -- Once the fuse blows the game reads 0 used, so the highest of the
+        -- looks in the 10 s before says how much was wanted (a machine
+        -- like the Quantum Encoder swings, and a look comes once a second).
         local wasFuse = c.fuse
         readStats(c)
+        c.recent = c.recent or {}
+        while c.recent[1] and now - c.recent[1].at > circuits.BEFORE_MS do
+            remove(c.recent, 1)
+        end
+        if c.fuse and not wasFuse then
+            local peak
+            for _, r in ipairs(c.recent) do
+                peak = math.max(peak or 0, r.used)
+            end
+            c.usedBeforeFuse = peak and peak > 0 and peak or nil
+            c.recent = {}
+        elseif not c.fuse and circuits.number(c.used) then
+            insert(c.recent, {at = now, used = c.used})
+        end
         c.number = i
         for _, cell in ipairs(c.cells) do
             cell.circuit = i
@@ -307,8 +324,7 @@ function circuits.refresh(self, force)
             record(c, "found")
         elseif c.fuse ~= wasFuse then
             if c.fuse then
-                log.warn("power", "Circuit ", i, ": the fuse blew (", circuits.mw(c.used), " used, ",
-                    circuits.mw(c.max), " at most, ", circuits.mw(c.capacity), " capacity)")
+                log.warn("power", "Circuit ", i, ": the fuse blew (", circuits.fuseText(c), ")")
             else
                 log.info("power", "Circuit ", i, ": the fuse is back on")
             end
@@ -325,6 +341,17 @@ function circuits.refresh(self, force)
         sw.sideEntries = nil
         circuits.readSwitch(sw)
     end
+end
+
+--- How far back a blown fuse looks for what was used.
+circuits.BEFORE_MS = 10000
+
+--- "up to 10.7 GW used in the 10 s before; its machines can draw 21.5 GW at
+--- most; 15 GW capacity", about a fuse that blew.
+function circuits.fuseText(c)
+    return (c.usedBeforeFuse and ("up to " .. circuits.mw(c.usedBeforeFuse) .. " used in the " ..
+               math.floor(circuits.BEFORE_MS / 1000) .. " s before; ") or "") .. "its machines can draw " ..
+               circuits.mw(c.max) .. " at most; " .. circuits.mw(c.capacity) .. " capacity"
 end
 
 --- Driver API: a pole was found.

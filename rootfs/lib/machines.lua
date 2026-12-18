@@ -270,6 +270,13 @@ local function whyIdle(m, recipe)
         end
     end
     if machines.power(m) == false then
+        -- Say so when the fuse of its circuit is blown.
+        local connectors = call(m.object, "getPowerConnectors")
+        local pc = type(connectors) == "table" and connectors[1] or nil
+        local circuit = pc ~= nil and call(pc, "getCircuit") or nil
+        if circuit ~= nil and read(circuit, "isFuesed") == true then
+            return "no power", "fuse blown"
+        end
         return "no power", nil
     end
     -- The game said it stopped (3) though it has its input now: it ran short

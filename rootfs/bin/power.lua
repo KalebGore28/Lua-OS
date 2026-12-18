@@ -147,7 +147,15 @@ local function details(c, shell)
         warn = " (more than its capacity: the fuse can blow)"
     end
     shell.print("  max draw:      " .. mw(c.max) .. ", if every machine on it ran at once" .. warn)
-    shell.print("  fuse:          " .. (c.fuse and ("BLOWN (power " .. c.number .. " reset turns it back on)") or "ok"))
+    if c.fuse then
+        shell.print("  fuse:          BLOWN (power " .. c.number .. " reset turns it back on)")
+        if c.usedBeforeFuse then
+            shell.print("                 up to " .. mw(c.usedBeforeFuse) .. " was used in the " ..
+                            math.floor(circuits.BEFORE_MS / 1000) .. " s before it blew")
+        end
+    else
+        shell.print("  fuse:          ok")
+    end
     shell.print("  batteries:     " .. batteryText(c))
     for _, cell in ipairs(c.cells) do
         shell.print("                 " .. cellText(cell))
@@ -508,6 +516,14 @@ return function(args, shell)
                 elseif not o.quiet then
                     shell.print(("circuit %d: the fuse is %s"):format(c.number, c.fuse and
                         "still blown (more is wanted than it can make: turn something off first)" or "back on"))
+                end
+                -- Machines that pick up where they stopped can blow it again
+                -- at once.
+                if not c.fuse and type(c.max) == "number" and type(c.capacity) == "number" and
+                    c.max > c.capacity then
+                    shell.eprint(("power: circuit %d: its machines can draw %s, more than its %s capacity, so " ..
+                                     "the fuse may blow again (pause some, or lower their clock speed or boost)")
+                        :format(c.number, mw(c.max), mw(c.capacity)))
                 end
                 if c.fuse then
                     status = FAIL
