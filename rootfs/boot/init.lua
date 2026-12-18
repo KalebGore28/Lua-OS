@@ -33,6 +33,8 @@ processLib.enter(init)
 
 -- Enabled services first, like systemd starts them before the login prompt.
 services:startEnabled()
+-- After a restart for a save load: what it stopped (lib/saveload.lua).
+require("saveload").report()
 
 local shell_func = filesystem.doFile("/bin/sh.lua")
 local _, shell = processLib.create("shell", shell_func)

@@ -11,13 +11,20 @@
 --   cat UNIT              print the unit file
 --   daemon-reload         re-read the unit files
 --   poweroff|reboot
+--
+-- Services also keep a program going when the game loads a save: Lua-OS
+-- restarts then, which ends what was run from the shell, and enabled
+-- services start again (lib/saveload.lua says what was stopped).
 local command = require("command")
 local services = require("services")
 
 local systemctl = command("systemctl", "Control the service manager.",
     "Commands: list-units, list-unit-files, status, start, stop, restart, enable, disable, is-active, " ..
     "is-enabled, is-failed, cat, daemon-reload, poweroff, reboot. UNIT may leave out '.service'. " ..
-    "Write your own units in /etc/systemd/system.")
+    "Write your own units in /etc/systemd/system. To keep a program going after the game loads a save " ..
+    "(Lua-OS restarts, which ends what the shell runs), make it a service: a file " ..
+    "/etc/systemd/system/NAME.service with [Service] ExecStart=COMMAND and [Install] " ..
+    "WantedBy=multi-user.target, then systemctl enable --now NAME.")
 systemctl:argument("command", "What to do."):args("?")
 systemctl:argument("unit", "Units to act on."):args("*")
 systemctl:flag("-a --all", "list-units: also show units that aren't loaded or are inactive.")

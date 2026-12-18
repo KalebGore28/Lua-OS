@@ -47,6 +47,8 @@
 
 local objects = require("objects")
 local log = require("log")
+-- Loaded now: after a save load the files can't be read until remounted.
+local saveload = require("saveload")
 
 local devices = {
     MODULE_DIR = "/lib/modules",
@@ -82,6 +84,8 @@ local function drivesGone(err)
         if root_uuid then
             pcall(filesystem.mount, "/dev/" .. root_uuid, "/")
         end
+        -- The next boot says which shell programs this stops.
+        saveload.remember()
         log.warn("devices", "The drives in /dev are gone (", err, "): the game loaded a save and carried on ",
             "with this computer without its filesystem. Restarting.")
         pcall(log.flush)
