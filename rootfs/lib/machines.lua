@@ -19,6 +19,10 @@
 --     0 none, 2 producing with a boost, 4 error. Each one is logged.
 --   - With power shards, maxPotential rises (2.5 with three); setPotential
 --     above it is capped at it without an error.
+-- And with an Assembler (2026-12-18): the same API, with 2 input and 2
+-- output slots, 63 recipes and 15 MW. After standby goes off it takes the
+-- game about 2 seconds to run again (ProductionChanged(1) comes then), and
+-- for that moment it can look idle or without power: see RESUME_GRACE.
 --
 -- self.list: {dev, object, name (Constructor, ...), state (see STATES),
 --   made (cycles since boot), progress, events = {{seq, at, what, ...}}}.
@@ -29,6 +33,9 @@ local insert, remove = table.insert, table.remove
 
 local machines = {
     EVENTS = 100,
+    -- How long after standby goes off a still machine counts as starting,
+    -- not idle or without power (ms).
+    RESUME_GRACE = 5000,
     list = {}
 }
 
@@ -223,6 +230,11 @@ function machines.update(self, m)
     end
     local moving = type(progress) == "number" and type(m.progress) == "number" and progress ~= m.progress
     m.progress = progress
+    local now = computer.millis()
+    if standby ~= true and m.standby == true then
+        m.resumedAt = now
+    end
+    m.standby = standby
     local state, detail
     if standby == true then
         state = "paused"
@@ -230,10 +242,12 @@ function machines.update(self, m)
         state = "no recipe"
     elseif moving then
         state = "working"
-    elseif not m.updated then
+        m.resumedAt = nil
+    elseif not m.updated or (m.resumedAt and now - m.resumedAt < machines.RESUME_GRACE) then
         -- The first look can't see progress move yet: the next look, a
         -- second later, says what it is doing (hasPower does say when a
-        -- machine has no power: seen in-game).
+        -- machine has no power: seen in-game). Just after standby goes off
+        -- the game takes a moment to run it again.
         state = "starting"
     else
         local has = machines.power(m)
