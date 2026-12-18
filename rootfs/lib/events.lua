@@ -31,6 +31,7 @@
 --
 -- Modifiers are bits: 1 left mouse, 2 right mouse, 4 Ctrl, 8 Shift, 16 Alt.
 
+local objects = require("objects")
 local gpuLib = require("gpu")
 local devices = require("devices")
 local log = require("log")
@@ -44,7 +45,7 @@ local eventsLib = {
 local listen, ignore, pull, insert, remove = event.listen, event.ignore, event.pull, table.insert, table.remove
 ---------------------
 
-local seen = {} -- event names already logged
+local seen = {} -- "name sender" of the events already logged
 
 local function isAlive(process)
     return process.mainThread == nil or process.mainThread.isAlive
@@ -89,7 +90,7 @@ local function deliver(self, name, sender, ...)
     local delivered = false
     for i = #self.subscriptions, 1, -1 do
         local sub = self.subscriptions[i]
-        if sub.device == sender then
+        if objects.same(sub.device, sender) then
             if isAlive(sub.process) then
                 sub.process:pushEvent(name, ...)
                 delivered = true
@@ -124,8 +125,10 @@ function eventsLib.handleEvent(self, timeout)
 
     -- Log each kind of event once, with its arguments, so the real names and
     -- argument orders can be read from the log.
-    if not seen[name] then
-        seen[name] = true
+    -- Once per kind and sender (two GPUs each have their own).
+    local key = name .. " " .. (objects.valid(sender) and tostring(sender) or "invalid")
+    if not seen[key] then
+        seen[key] = true
         local shown = {}
         for i = 1, args.n do
             shown[i] = log.str(args[i])

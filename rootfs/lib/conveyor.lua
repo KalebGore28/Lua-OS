@@ -29,6 +29,7 @@
 -- Rules are kept in /etc/conveyor.conf by each building's id, so they
 -- come back after a reboot and stay with the building, not its device
 -- name. It is this computer's own settings file (luaos-update leaves it).
+local objects = require("objects")
 local log = require("log")
 
 local insert, remove, concat = table.insert, table.remove, table.concat
@@ -353,7 +354,7 @@ end
 --- Driver API: it is gone.
 function conveyor.remove(self, dev)
     for i, d in ipairs(self.list) do
-        if d.object == dev.object then
+        if objects.same(d.object, dev.object) then
             pcall(event.ignore, dev.object)
             remove(self.list, i)
             log.status("WARN", "conveyor", dev.label, " ", dev.name, " was removed")
@@ -365,7 +366,7 @@ end
 --- The device entry for a driver's dev.
 function conveyor.find(self, dev)
     for _, d in ipairs(self.list) do
-        if d.object == dev.object then
+        if objects.same(d.object, dev.object) then
             return d
         end
     end

@@ -15,6 +15,7 @@
 -- self.held: {object, decay}: buzzers whose decay is stretched to hold a
 --   note, and their own decay to put back. Kept here, not by the command,
 --   so a command that takes a held buzzer still puts back the right one.
+local objects = require("objects")
 local log = require("log")
 local modpole = require("modpole")
 
@@ -36,7 +37,7 @@ end
 --- Driver API: a pole is gone.
 function buzzer.remove(self, dev)
     for i, pole in ipairs(self.poles) do
-        if pole.object == dev.object then
+        if objects.same(pole.object, dev.object) then
             remove(self.poles, i)
             return
         end
@@ -99,7 +100,7 @@ end
 function buzzer.hold(self, object, seconds)
     local entry
     for _, e in ipairs(self.held) do
-        if e.object == object then
+        if objects.same(e.object, object) then
             entry = e
         end
     end
@@ -117,7 +118,7 @@ end
 --- Puts back the decay hold() stretched.
 function buzzer.release(self, object)
     for i, e in ipairs(self.held) do
-        if e.object == object then
+        if objects.same(e.object, object) then
             remove(self.held, i)
             buzzer.set(object, "decayTime", e.decay)
             return
@@ -130,7 +131,7 @@ end
 function buzzer.configure(self, object, name, value)
     if name == "decayTime" then
         for _, e in ipairs(self.held) do
-            if e.object == object then
+            if objects.same(e.object, object) then
                 e.decay = value
             end
         end
@@ -151,7 +152,7 @@ end
 function buzzer.claim(self, object)
     local token = {}
     for _, entry in ipairs(self.owners) do
-        if entry.object == object then
+        if objects.same(entry.object, object) then
             entry.token = token
             return token
         end
@@ -163,7 +164,7 @@ end
 --- True while `token` (from claim) is still the buzzer's latest owner.
 function buzzer.owns(self, object, token)
     for _, entry in ipairs(self.owners) do
-        if entry.object == object then
+        if objects.same(entry.object, object) then
             return entry.token == token
         end
     end

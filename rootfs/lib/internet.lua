@@ -1,4 +1,5 @@
 -- lib/internet.lua
+local objects = require("objects")
 local log = require("log")
 local internetLib = {
     intcards = {}
@@ -23,7 +24,7 @@ end
 --- Driver API: an internet card is gone.
 function internetLib.removeCard(self, dev)
     for i, card in ipairs(self.intcards) do
-        if card.object == dev.object then
+        if objects.same(card.object, dev.object) then
             remove(self.intcards, i)
             log.status("WARN", "inet", "Internet Card ", dev.name, " was removed")
             return

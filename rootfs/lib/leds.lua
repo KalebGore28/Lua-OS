@@ -14,6 +14,7 @@
 -- self.owners: {object, token}: who last set each pole. A blink keeps
 --   going only while it is still the owner, so setting a colour from
 --   anywhere else (another indicator command) stops it.
+local objects = require("objects")
 local log = require("log")
 
 local leds = {
@@ -33,7 +34,7 @@ end
 --- Driver API: a light is gone.
 function leds.remove(self, dev)
     for i, light in ipairs(self.lights) do
-        if light.object == dev.object then
+        if objects.same(light.object, dev.object) then
             remove(self.lights, i)
             log.status("WARN", "leds", dev.label, " ", dev.name, " was removed")
             return
@@ -54,7 +55,7 @@ end
 --- The light whose pole is `object`, or nil (a pole above one, not cabled).
 function leds.find(self, object)
     for _, light in ipairs(self.lights) do
-        if light.object == object then
+        if objects.same(light.object, object) then
             return light
         end
     end
@@ -104,7 +105,7 @@ end
 function leds.claim(self, object)
     local token = {}
     for _, entry in ipairs(self.owners) do
-        if entry.object == object then
+        if objects.same(entry.object, object) then
             entry.token = token
             return token
         end
@@ -116,7 +117,7 @@ end
 --- True while `token` (from claim) is still the pole's latest owner.
 function leds.owns(self, object, token)
     for _, entry in ipairs(self.owners) do
-        if entry.object == object then
+        if objects.same(entry.object, object) then
             return entry.token == token
         end
     end
@@ -148,7 +149,7 @@ function leds.stack(object)
         insert(list, above)
     end
     for i, o in ipairs(list) do
-        if o == object then
+        if objects.same(o, object) then
             at = i
         end
     end

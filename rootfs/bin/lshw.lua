@@ -8,7 +8,7 @@
 -- Without options it prints a tree with each device's details; -short
 -- prints one line each, -businfo the same with where each one is plugged
 -- in. -class (or -C) keeps one class: display, network, disk, multimedia,
--- led, factory, memory, bus or system.
+-- led, factory, input, memory, bus or system.
 local devices = require("devices")
 local network = require("network")
 
@@ -22,12 +22,12 @@ things connected by network cable.
   -short          one line for each device
   -businfo        one line each, with where it is plugged in
   -class CLASS    only this class (also -C): system memory bus display
-                  network disk multimedia led factory
+                  network disk multimedia led factory input
   -h, --help      this help]]
 
 -- The lshw class for each driver subsystem (the folder in /lib/modules).
 local CLASSES = {graphics = "display", net = "network", inet = "network", block = "disk", sound = "multimedia",
-                 leds = "led", factory = "factory"}
+                 leds = "led", factory = "factory", panels = "input"}
 
 -- The buses, in the order they are shown.
 local BUSES = {

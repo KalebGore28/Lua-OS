@@ -6,6 +6,7 @@
 -- self.list: {dev, object, inside = {vehicle objects}, entered, left,
 --   events = {{seq, at, what = "entered"|"left", name, vehicle}...}} (the
 --   last EVENTS of them; seq counts up, so a command can tell what is new).
+local objects = require("objects")
 local log = require("log")
 
 local insert, remove = table.insert, table.remove
@@ -27,7 +28,7 @@ function scanners.vehicleName(vehicle)
     if vehicle == nil then
         return nil
     end
-    local typeName = tostring(vehicle):match("<(.-)>") or tostring(vehicle)
+    local typeName = objects.typeName(vehicle)
     if NAMES[typeName] then
         return NAMES[typeName]
     end
@@ -110,7 +111,7 @@ end
 --- Driver API: it is gone.
 function scanners.remove(self, dev)
     for i, s in ipairs(self.list) do
-        if s.object == dev.object then
+        if objects.same(s.object, dev.object) then
             pcall(event.ignore, dev.object)
             remove(self.list, i)
             log.status("WARN", "scanner", dev.label, " ", dev.name, " was removed")
@@ -121,7 +122,7 @@ end
 
 function scanners.find(self, dev)
     for _, s in ipairs(self.list) do
-        if s.object == dev.object then
+        if objects.same(s.object, dev.object) then
             return s
         end
     end
@@ -138,7 +139,7 @@ function scanners.event(self, dev, name, vehicle)
         s.entered = s.entered + 1
         local known = false
         for _, v in ipairs(s.inside) do
-            known = known or v == vehicle
+            known = known or objects.same(v, vehicle)
         end
         if not known then
             insert(s.inside, vehicle)
@@ -147,7 +148,7 @@ function scanners.event(self, dev, name, vehicle)
     elseif name == "OnVehicleExit" then
         s.left = s.left + 1
         for i = #s.inside, 1, -1 do
-            if s.inside[i] == vehicle then
+            if objects.same(s.inside[i], vehicle) then
                 remove(s.inside, i)
             end
         end

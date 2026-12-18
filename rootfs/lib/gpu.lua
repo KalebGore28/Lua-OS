@@ -1,6 +1,7 @@
 -- lib/gpu.lua
 -- The graphics subsystem (see below). Programs get a screen with gpu:add_lessor.
 
+local objects = require("objects")
 local log = require("log")
 local gpuLib = {
     gpus = {},
@@ -32,7 +33,7 @@ local DEFAULT_FG, DEFAULT_BG = {1, 1, 1, 1}, {0, 0, 0, 0}
 --- The entry in `list` whose object is `object`, and its index.
 local function find(list, object)
     for i, entry in ipairs(list) do
-        if entry.object == object then
+        if objects.same(entry.object, object) then
             return entry, i
         end
     end
@@ -53,8 +54,20 @@ local function bind(gpu, screen)
     end
 end
 
---- Gives each GPU without a screen the first free screen.
+--- Gives each GPU without a screen the first free screen. A screen that no
+--- longer exists in the game (a screen module taken off a panel) is dropped
+--- first, so its GPU is free for another one.
 local function pair(self)
+    for i = #self.screens, 1, -1 do
+        local screen = self.screens[i]
+        if not objects.valid(screen.object) then
+            if screen.gpu then
+                log.status("WARN", "gpu", screen.dev.name, " is gone; ", screen.gpu.dev.name, " is free")
+                screen.gpu.screen = nil
+            end
+            remove(self.screens, i)
+        end
+    end
     for _, gpu in ipairs(self.gpus) do
         if not gpu.screen then
             for _, screen in ipairs(self.screens) do
@@ -115,9 +128,10 @@ function gpuLib.removeGPU(self, dev)
     pair(self)
 end
 
---- Driver API: a screen was found.
-function gpuLib.addScreen(self, dev)
-    insert(self.screens, {dev = dev, object = dev.object})
+--- Driver API: a screen was found. onEvent (optional) gets the screen's
+--- input events while no program draws on it.
+function gpuLib.addScreen(self, dev, onEvent)
+    insert(self.screens, {dev = dev, object = dev.object, onEvent = onEvent})
     pair(self)
 end
 
@@ -133,6 +147,42 @@ function gpuLib.removeScreen(self, dev)
     end
     remove(self.screens, i)
     pair(self)
+end
+
+--- The GPU entry showing on the screen `object`, or nil.
+function gpuLib.gpuFor(self, object)
+    local screen = find(self.screens, object)
+    return screen and screen.gpu or nil
+end
+
+--- Writes lines of text on a screen that no program draws on (like a
+--- control panel's screen module with a spare GPU). True, or false and why.
+function gpuLib.showText(self, object, lines)
+    local gpu = self:gpuFor(object)
+    if not gpu then
+        return false, "no GPU drives it (put a spare GPU card in the computer)"
+    end
+    if #gpu.lessors > 0 then
+        return false, "a program is drawing on it"
+    end
+    local ok, err = pcall(function()
+        local buffer = gpu.ops.newBuffer(gpu.object)
+        local w, h = buffer:getSize()
+        if not w or w <= 0 or not h or h <= 0 then
+            buffer:setSize(40, 12)
+            w, h = buffer:getSize()
+        end
+        -- Always all 7 arguments: fewer crashes the game.
+        buffer:fill(0, 0, w, h, " ", DEFAULT_FG, DEFAULT_BG)
+        for i, line in ipairs(lines) do
+            if i > h then
+                break
+            end
+            buffer:setText(0, i - 1, line:sub(1, w), DEFAULT_FG, DEFAULT_BG)
+        end
+        gpu.ops.present(gpu.object, buffer)
+    end)
+    return ok, not ok and tostring(err) or nil
 end
 
 --- Passes gpu events to lessors.
@@ -151,6 +201,10 @@ function gpuLib.gpuEvent(self, estring, sender, ...)
     local lessor = gpu_table.lessors[gpu_table.currlessor]
     if lessor and lessor.owner then
         lessor.owner:pushEvent(estring, ...)
+    elseif gpu_table.screen and gpu_table.screen.onEvent then
+        -- No program on this screen: whoever gave the screen may want its
+        -- input (a control panel's screen module: taps).
+        pcall(gpu_table.screen.onEvent, estring, ...)
     end
     return true
 end

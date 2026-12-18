@@ -1,6 +1,6 @@
 -- bin/journalctl.lua
--- journalctl [-u UNIT] [-n N] [-f]   shows the journal, like systemd's
--- journalctl.
+-- journalctl [-u UNIT] [-n N] [-f] [--disk-usage] [--rotate]   shows the
+-- journal, like systemd's journalctl.
 --
 -- With -u, what a service printed and the service manager's lines about it
 -- (the last 200, kept in memory; see lib/services.lua). Without -u, every
@@ -14,8 +14,35 @@ local journalctl = command("journalctl", "Show the journal.",
 journalctl:option("-u --unit", "Only this service's lines."):argname("<unit>")
 journalctl:option("-n --lines", "Only the last N lines."):argname("<n>")
 journalctl:flag("-f --follow", "Keep printing new lines until Ctrl+C.")
+journalctl:flag("--disk-usage", "Show how much space the log files take, and the limits.")
+journalctl:flag("--rotate", "Start a new log file now (the current one becomes .1).")
+
+local function size(n)
+    if n >= 1024 * 1024 then
+        return ("%.1fM"):format(n / 1024 / 1024)
+    end
+    return ("%.1fK"):format(n / 1024)
+end
 
 function journalctl.run(opts, shell)
+    if opts.rotate then
+        log.rotate()
+        return
+    end
+    if opts.disk_usage then
+        local total = 0
+        local files = log.files()
+        for _, f in ipairs(files) do
+            total = total + f.size
+        end
+        shell.print("Archived and active journals take up " .. size(total) .. " in the file system.")
+        for _, f in ipairs(files) do
+            shell.print(("  %-24s %8s"):format(f.name, size(f.size)))
+        end
+        shell.print("Limits: " .. log.max_files .. " files of " .. size(log.max_file_size) .. " at most (" ..
+            size(log.max_files * log.max_file_size) .. "); see " .. log.conf .. ".")
+        return
+    end
     local entries, format
     if opts.unit then
         local name = services.unitName(opts.unit)

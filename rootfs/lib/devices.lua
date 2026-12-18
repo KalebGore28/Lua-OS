@@ -21,6 +21,9 @@
 --       remove = function(dev) end,        -- the device is gone
 --       event = function(dev, name, ...) end,  -- optional: an event the device sent
 --       tick = function(dev) end,         -- optional: called about once a second
+--       childEvent = function(dev, child, name, ...) end,
+--                                          -- optional: an event from a part of the
+--                                          -- device (see devices.addChild)
 --   }
 --
 -- A device (`dev`) is a table:
@@ -42,6 +45,7 @@
 -- object are == but not the same key), so devices are kept in a list and
 -- compared with ==.
 
+local objects = require("objects")
 local log = require("log")
 
 local devices = {
@@ -49,6 +53,7 @@ local devices = {
     SCAN_MS = 1000,     -- how often to look for added or removed hardware
     drivers = {},       -- loaded drivers, in load order
     list = {},          -- devices present now, in the order they were found
+    children = {},      -- {object, dev}: parts of devices that send their own events
 }
 
 -- Local Functions --
@@ -97,7 +102,7 @@ end
 --- The index of the entry in `list` whose object is `object`, or nil.
 local function indexOf(list, object)
     for i, entry in ipairs(list) do
-        if entry.object == object then
+        if objects.same(entry.object, object) then
             return i
         end
     end
@@ -129,7 +134,7 @@ function devices.typeName(object)
     if type(object) == "string" then
         return "drive"
     end
-    return tostring(object):match("<(.-)>") or tostring(object)
+    return objects.typeName(object)
 end
 
 --- Loads every driver in /lib/modules/<subsystem>/.
@@ -196,6 +201,7 @@ end
 --- Tells a device's driver it is gone.
 local function detach(self, i)
     local dev = remove(self.list, i)
+    devices:removeChild(dev)
     if dev.driver and dev.driver.remove then
         local ok, err = pcall(dev.driver.remove, dev)
         if not ok then
@@ -241,10 +247,56 @@ function devices.scan(self, force)
     -- Drivers that do some work regularly (like routing items).
     for _, dev in ipairs(self.list) do
         if dev.driver and dev.driver.tick then
-            local ok, err = pcall(dev.driver.tick, dev)
+            local ok, err = xpcall(dev.driver.tick, function(e)
+                return debug.traceback(tostring(e), 2)
+            end, dev)
             if not ok then
-                log.warn("devices", "Driver ", dev.driver.name, " failed its tick for ", dev.name, ": ", err)
+                -- Logged with where it happened the first time; the same
+                -- error again is only counted, so the log isn't flooded.
+                local first = tostring(err):match("^[^\n]*")
+                if dev.tick_error ~= first then
+                    dev.tick_error, dev.tick_errors = first, 1
+                    log.warn("devices", "Driver ", dev.driver.name, " failed its tick for ", dev.name, ": ", err)
+                else
+                    dev.tick_errors = dev.tick_errors + 1
+                    if dev.tick_errors % 60 == 0 then
+                        log.warn("devices", "Driver ", dev.driver.name, " still failing its tick for ", dev.name,
+                            " (", dev.tick_errors, " times): ", first)
+                    end
+                end
+            elseif dev.tick_error then
+                log.info("devices", "Driver ", dev.driver.name, " works again for ", dev.name, " (failed ",
+                    dev.tick_errors, " times)")
+                dev.tick_error, dev.tick_errors = nil, nil
             end
+        end
+    end
+end
+
+--- Tells the device manager that `object` is a part of `dev` that sends
+--- its own events (like a module on a control panel, which is not
+--- connected by cable itself): they go to dev's driver as childEvent.
+function devices.addChild(self, dev, object)
+    for _, child in ipairs(self.children) do
+        if objects.same(child.object, object) then
+            child.dev = dev
+            return
+        end
+    end
+    insert(self.children, {object = object, dev = dev})
+    pcall(event.listen, object)
+end
+
+--- Forgets a part (or, with no object, every part of `dev`).
+function devices.removeChild(self, dev, object)
+    for i = #self.children, 1, -1 do
+        local child = self.children[i]
+        if child.dev == dev and (object == nil or objects.same(child.object, object)) then
+            -- A part taken off sends nothing more; only a live one is ignored.
+            if objects.valid(child.object) then
+                pcall(event.ignore, child.object)
+            end
+            remove(self.children, i)
         end
     end
 end
@@ -254,7 +306,21 @@ end
 function devices.handleEvent(self, name, sender, ...)
     local i = indexOf(self.list, sender)
     local dev = i and self.list[i]
-    if not (dev and dev.driver and dev.driver.event) then
+    if not dev then
+        -- A part of a device (devices.addChild)?
+        local c = indexOf(self.children, sender)
+        local child = c and self.children[c]
+        if child and child.dev.driver and child.dev.driver.childEvent then
+            local ok, err = pcall(child.dev.driver.childEvent, child.dev, sender, name, ...)
+            if not ok then
+                log.warn("devices", "Driver ", child.dev.driver.name, " failed handling ", name, " from a part of ",
+                    child.dev.name, ": ", err)
+            end
+            return true
+        end
+        return false
+    end
+    if not (dev.driver and dev.driver.event) then
         return false
     end
     local ok, err = pcall(dev.driver.event, dev, name, ...)

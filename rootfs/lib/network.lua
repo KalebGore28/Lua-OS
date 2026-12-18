@@ -1,4 +1,5 @@
 -- lib/network.lua
+local objects = require("objects")
 local log = require("log")
 local hostnameLib = require("hostname")
 local networkLib = {
@@ -134,7 +135,7 @@ end
 --- Driver API: a network card is gone.
 function networkLib.removeCard(self, dev)
     for i, card in ipairs(self.netcards) do
-        if card.object == dev.object then
+        if objects.same(card.object, dev.object) then
             pcall(ignore, dev.object)
             remove(self.netcards, i)
             for j = #self.neighbours, 1, -1 do

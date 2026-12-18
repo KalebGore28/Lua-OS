@@ -41,7 +41,7 @@ return {
                 class = m.kind == "buzzer" and "multimedia" or (m.kind == "light" and "led" or "generic"),
                 description = NAMES[m.kind],
                 position = "module " .. m.number,
-                type = tostring(m.object):match("<(.-)>") or "?"
+                type = require("objects").typeName(m.object)
             })
         end
         return parts

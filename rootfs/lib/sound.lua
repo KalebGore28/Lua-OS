@@ -11,6 +11,7 @@
 --   playing is set by play() and cleared when the speaker says the sound
 --   finished; started turns true when the speaker says it began.
 
+local objects = require("objects")
 local log = require("log")
 
 local insert, remove = table.insert, table.remove
@@ -31,7 +32,7 @@ end
 --- Driver API: a speaker is gone.
 function sound.removeCard(self, dev)
     for i, card in ipairs(self.cards) do
-        if card.object == dev.object then
+        if objects.same(card.object, dev.object) then
             pcall(event.ignore, dev.object)
             remove(self.cards, i)
             log.status("WARN", "sound", dev.label, " ", dev.name, " was removed")

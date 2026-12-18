@@ -8,6 +8,7 @@
 -- or nil past the end. Each module is an object of its own: a light module
 -- has setColor/getColor like an Indicator Pole, and a buzzer module has
 -- beep(), stop() and properties (frequency, volume, attack and decay).
+local objects = require("objects")
 local log = require("log")
 
 local insert = table.insert
@@ -38,7 +39,7 @@ function modpole.kindOf(module)
     end
     -- No isA (or no class by that name): go by the type's name, like
     -- "Object<Build_ModularPoleModule_Buzzer_C>".
-    local typeName = tostring(module):match("<(.-)>") or tostring(module)
+    local typeName = objects.typeName(module)
     local lower = typeName:lower()
     for _, k in ipairs(KINDS) do
         if lower:find(k.word, 1, true) or lower:find(k.kind, 1, true) then
@@ -60,7 +61,7 @@ function modpole.isPole(object)
     if ok then
         return is == true
     end
-    return (tostring(object):lower():find("modular", 1, true)) ~= nil
+    return (objects.typeName(object):lower():find("modular", 1, true)) ~= nil
 end
 
 --- The modules on a pole, in the pole's order:

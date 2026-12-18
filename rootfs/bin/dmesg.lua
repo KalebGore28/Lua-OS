@@ -1,5 +1,6 @@
 -- bin/dmesg.lua
--- dmesg [-C] [-c] [-x] [-l LIST]   prints the kernel ring buffer, like
+-- dmesg [-C] [-c] [-x] [-l LIST] [-n LEVEL] [-D] [-E]   prints the kernel
+-- ring buffer, or sets which lines reach the game console, like
 -- util-linux's dmesg.
 --
 -- Lua-OS's ring buffer is the last lines written to the log (see lib/log.lua),
@@ -14,6 +15,10 @@ dmesg:flag("-C --clear", "Clear the ring buffer.")
 dmesg:flag("-c --read-clear", "Clear the ring buffer after printing it.")
 dmesg:flag("-x --decode", "Show the facility and level of each line.")
 dmesg:option("-l --level", "Only print these levels (comma-separated), e.g. err,warn.")
+dmesg:option("-n --console-level", "Show only this level and worse on the game console, e.g. warn " ..
+    "(until reboot; MaxLevelConsole in /etc/systemd/journald.conf sets it for good)."):argname("<level>")
+dmesg:flag("-D --console-off", "Stop showing log lines on the game console.")
+dmesg:flag("-E --console-on", "Show log lines on the game console again.")
 
 -- log.lua levels as syslog level names.
 local LEVEL_NAMES = {ERROR = "err", WARN = "warn", INFO = "info", DEBUG = "debug"}
@@ -23,6 +28,23 @@ local KNOWN = {emerg = true, alert = true, crit = true, err = true, warn = true,
 function dmesg.run(opts, shell)
     if opts.clear then
         log.clearRing()
+        return
+    end
+    if opts.console_level or opts.console_off or opts.console_on then
+        if opts.console_level then
+            local rank = log.LEVEL_WORDS[opts.console_level:lower()]
+            if not rank then
+                shell.eprint("dmesg: unknown level '" .. opts.console_level .. "'")
+                return command.FAILURE
+            end
+            log.echo_level = rank
+        end
+        if opts.console_off then
+            log.echo = false
+        end
+        if opts.console_on then
+            log.echo = true
+        end
         return
     end
 
