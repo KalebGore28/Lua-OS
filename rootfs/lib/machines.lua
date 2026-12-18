@@ -23,6 +23,15 @@
 -- output slots, 63 recipes and 15 MW. After standby goes off it takes the
 -- game about 2 seconds to run again (ProductionChanged(1) comes then), and
 -- for that moment it can look idle or without power: see RESUME_GRACE.
+-- And with a Smelter (2026-12-18): 1 input and 2 output slots, 6 recipes,
+-- 4 MW, a 2 s cycle. ProductionChanged(3) also comes when it runs out of
+-- input, so 3 means "not producing", not only standby; 2 came when the
+-- clock speed was raised with power shards in. When ore trickled in, a
+-- look between two ores read idle for a second: see STEADY. A machine
+-- that runs short of input stops (ProductionChanged(3)) and the game looks
+-- at it again only 5 seconds later (seen on a slow belt with
+-- /root/probe-stall.lua: it sat with 1 or 2 Iron Ore, enough to run, until
+-- then), so a stopped machine that has its input is still waiting for it.
 --
 -- self.list: {dev, object, name (Constructor, ...), state (see STATES),
 --   made (cycles since boot), progress, events = {{seq, at, what, ...}}}.
@@ -36,11 +45,19 @@ local machines = {
     -- How long after standby goes off a still machine counts as starting,
     -- not idle or without power (ms).
     RESUME_GRACE = 5000,
+    -- How long a stall (idle, waiting for input, output full, no power)
+    -- must last before it is reported, so a machine fed a little slower
+    -- than it works, or a look between two items, doesn't flicker (ms).
+    STEADY = 3000,
+    -- A still machine that has its input again, but hasn't started yet, is
+    -- still called waiting for input if it was within this long (ms).
+    WAS_WAITING = 10000,
     list = {}
 }
 
 -- What the game's own states mean (ProductionChanged), and Lua-OS's.
-machines.SIGNAL_STATES = {[0] = "idle", [1] = "working", [2] = "working (boosted)", [3] = "paused", [4] = "error"}
+machines.SIGNAL_STATES = {[0] = "none", [1] = "producing", [2] = "producing (power shards)", [3] = "not producing",
+                          [4] = "error"}
 
 -- Machine names, from the object's type.
 local NAMES = {
@@ -185,9 +202,15 @@ local function whyIdle(m, recipe)
     for _, it in ipairs((machines.slots(input))) do
         have[it.name] = (have[it.name] or 0) + it.count
     end
+    -- The ingredient it has the fewest cycles of: the one it ran short of.
+    local shortest, fewest
     for _, need in ipairs(recipe.ingredients) do
-        if (have[need.name] or 0) < need.count then
+        local cycles = (have[need.name] or 0) / math.max(need.count, 1)
+        if cycles < 1 then
             return "waiting for input", need.name
+        end
+        if not fewest or cycles < fewest then
+            shortest, fewest = need.name, cycles
         end
     end
     local output = call(m.object, "getOutputInv")
@@ -200,6 +223,11 @@ local function whyIdle(m, recipe)
         if h and h.max and h.count + p.count > h.max then
             return "output full", p.name
         end
+    end
+    -- The game said it stopped (3) though it has its input now: it ran short
+    -- and the game hasn't looked at it again yet (it does every 5 s).
+    if m.signal == 3 and shortest then
+        return "waiting for input", shortest
     end
     return "idle", nil
 end
@@ -257,8 +285,38 @@ function machines.update(self, m)
             state, detail = whyIdle(m, m.recipeInfo)
         end
     end
+    -- Working, paused, no recipe and starting are reported at once, and so
+    -- is whatever follows paused, no recipe or starting. Otherwise a stall
+    -- is reported once the machine has been still for STEADY, and a change
+    -- of reason once the new reason has held that long.
+    local quick = not m.updated or state == "working" or state == "paused" or state == "no recipe" or
+                      state == "starting" or m.state == "paused" or m.state == "no recipe" or m.state == "starting"
+    if quick then
+        m.stillSince, m.stillReason = nil, nil
+    else
+        m.stillSince = m.stillSince or now
+        if state ~= "idle" then
+            m.stillReason = {state = state, detail = detail, at = now}
+        elseif m.stillReason and now - m.stillReason.at < machines.WAS_WAITING then
+            state, detail = m.stillReason.state, m.stillReason.detail
+        end
+    end
+    if state == m.state and detail == m.detail then
+        m.pending = nil
+    elseif not quick then
+        local key = state .. "|" .. tostring(detail)
+        if m.pending ~= key then
+            m.pending, m.pendingAt = key, now
+        end
+        local since = m.state == "working" and m.stillSince or m.pendingAt
+        if now - since < machines.STEADY then
+            m.updated = true
+            return
+        end
+    end
     if state ~= m.state or detail ~= m.detail then
         local first = not m.updated
+        m.pending = nil
         m.state, m.detail = state, detail
         if not first then
             record(m, "state", {value = state, detail = detail})
