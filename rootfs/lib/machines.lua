@@ -47,6 +47,14 @@
 -- draw seen while working are kept (m.drawLow, m.drawHigh), and start again
 -- when the recipe or clock speed changes.
 --
+-- And with a Converter (2026-12-18): Build_Converter_C, 2 input and 3 output
+-- slots, 25 recipes (Excited Photonic Matter has no ingredients), one pipe.
+-- It had a Somersloop in: productionBoost 2.0 (currentProductionBoost,
+-- maxProductionBoost 2.0, canChangeProductionBoost true; the docs add
+-- setProductionBoost(boost) and minDefaultProductionBoost), drawing 1567 MW.
+-- Other machines read productionBoost 1.0. The draw range starts again when
+-- the boost changes too.
+--
 -- self.list: {dev, object, name (Constructor, ...), state (see STATES),
 --   made (cycles since boot), progress, events = {{seq, at, what, ...}}}.
 local objects = require("objects")
@@ -300,7 +308,7 @@ function machines.update(self, m)
     m.progress = progress
     -- The draw while working, lowest and highest, for this recipe and speed.
     local potential = read(o, "potential")
-    local drawKey = tostring(recipeName) .. "@" .. tostring(potential)
+    local drawKey = tostring(recipeName) .. "@" .. tostring(potential) .. "x" .. tostring(read(o, "productionBoost"))
     if drawKey ~= m.drawKey then
         m.drawKey, m.drawLow, m.drawHigh = drawKey, nil, nil
     end

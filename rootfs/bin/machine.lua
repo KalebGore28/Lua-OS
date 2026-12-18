@@ -1,6 +1,7 @@
 -- bin/machine.lua
 -- machine [WHICH] [WHAT]   lists the game's recipe machines (Constructor,
--- Assembler, Smelter, ...), sets their recipe, clock speed and standby, and
+-- Assembler, Smelter, ...), sets their recipe, clock speed, production boost
+-- and standby, and
 -- waits for or follows what they make.
 --
 -- A tool for the game's buildings, so it reads like plain words (the same
@@ -27,6 +28,8 @@ Foundry, ...), sets them, and waits for or follows what they make.
                                from recipes)
   machine 1 clock 50           clock speed in percent (power shards raise
                                the most it takes)
+  machine 1 boost 200          production boost in percent, or 2x (Somersloops
+                               in the machine raise the most it takes)
   machine 1 pause              standby; start (or resume) runs it again
   machine watch                a line for each thing made and each change
   machine 1 wait made          until it finishes a cycle (made 5: five)
@@ -45,7 +48,8 @@ In scripts:
 Flags: --timeout SECONDS (wait gives up, exit 1)  --force (change the
        recipe even if the machine holds items)  -q --quiet  -h --help]]
 
-local ACTIONS = {recipes = "recipes", recipe = "recipe", clock = "clock", speed = "clock", pause = "pause",
+local ACTIONS = {recipes = "recipes", recipe = "recipe", clock = "clock", speed = "clock", boost = "boost",
+                 amplify = "boost", pause = "pause",
                  standby = "pause", stop = "pause", start = "start", resume = "start", unpause = "start",
                  run = "start", watch = "watch", wait = "wait"}
 
@@ -150,6 +154,13 @@ local function details(e, shell)
     shell.print("  clock speed:   " .. percent(read(o, "potential")) ..
         ((type(lo) == "number" and type(hi) == "number") and (" (" .. percent(lo) .. " to " .. percent(hi) ..
             (hi <= 1 and "; power shards raise it" or "") .. ")") or ""))
+    -- Somersloops: more made from the same input, for more power.
+    local boost, bmax = read(o, "productionBoost"), read(o, "maxProductionBoost")
+    if type(boost) == "number" then
+        shell.print("  boost:         " .. percent(boost) .. (type(bmax) == "number" and
+            (bmax > 1 + 1e-6 and (" (up to " .. percent(bmax) .. " with its Somersloops)") or
+                " (Somersloops raise it)") or ""))
+    end
     local mw = read(o, "powerConsumProducing")
     local has = machines.power(m)
     local text = type(mw) == "number" and (megawatts(mw) .. " when working") or "?"
@@ -351,6 +362,37 @@ local function change(e, o)
             return false, tostring(why)
         end
         return true, "clock speed " .. percent(read(m.object, "potential") or p)
+    elseif o.action == "boost" then
+        local text = (o.rest[1] or ""):lower()
+        local n = tonumber((text:gsub("%%$", "")))
+        if not n and text:find("x$") then
+            n = tonumber(text:sub(1, -2))
+            n = n and n * 100
+        end
+        if not n then
+            return false, "boost needs a percent, like boost 200 (or 2x)"
+        end
+        local b = n / 100
+        local lo, hi = read(m.object, "minDefaultProductionBoost"), read(m.object, "maxProductionBoost")
+        lo = type(lo) == "number" and lo or 1
+        if type(hi) == "number" and hi <= lo + 1e-6 and math.abs(b - hi) > 1e-6 then
+            return false, ("its production boost stays at %s without Somersloops in it"):format(percent(hi))
+        elseif type(hi) == "number" and (b < lo - 1e-6 or b > hi + 1e-6) then
+            return false, ("its production boost goes from %s to %s with its Somersloops"):format(percent(lo),
+                percent(hi))
+        end
+        -- One number, always (a call with too few crashes the game).
+        local ok, why = pcall(function()
+            m.object:setProductionBoost(b)
+        end)
+        if not ok then
+            return false, tostring(why)
+        end
+        local now = read(m.object, "productionBoost")
+        if type(now) == "number" and math.abs(now - b) > 1e-3 then
+            return false, "the game kept a production boost of " .. percent(now)
+        end
+        return true, "production boost " .. percent(now or b)
     elseif o.action == "recipe" then
         local r, why = findRecipe(m, o.rest)
         if not r then
@@ -428,7 +470,8 @@ return function(args, shell)
         return OK
     end
 
-    if o.action == "recipe" or o.action == "clock" or o.action == "pause" or o.action == "start" then
+    if o.action == "recipe" or o.action == "clock" or o.action == "boost" or o.action == "pause" or
+        o.action == "start" then
         if not o.which and #all > 1 then
             shell.eprint(("machine: which machine? There are %d: give a number, a nickname, a kind or all " ..
                              "(see machine)"):format(#all))
