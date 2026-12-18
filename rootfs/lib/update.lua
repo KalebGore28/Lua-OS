@@ -47,10 +47,12 @@ local update = {
 
 -- This computer's own settings: never sent, copied, replaced or removed.
 local LOCAL = {["/etc/hostname"] = true, ["/etc/conveyor.conf"] = true}
-local LOCAL_DIRS = {"/etc/systemd"} -- and everything in them
+-- Each computer's own services; /etc/systemd/journald.conf is shipped like
+-- any other setting (an edited one is kept, the new one saved as .pacnew).
+local LOCAL_DIRS = {"/etc/systemd/system"} -- and everything in them
 
 --- True for this computer's own settings (/etc/hostname, the splitter and
---- merger rules in /etc/conveyor.conf, /etc/systemd).
+--- merger rules in /etc/conveyor.conf, its services in /etc/systemd/system).
 function update.isLocalSetting(path)
     if LOCAL[path] then
         return true

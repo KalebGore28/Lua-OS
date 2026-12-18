@@ -7,7 +7,7 @@
 --   2. ask for the new computer's hostname;
 --   3. after you confirm, erase the drive;
 --   4. copy /bin /boot /etc /lib /usr (not this computer's own /etc/hostname
---      and /etc/systemd),
+--      and services in /etc/systemd/system),
 --      make empty /mnt /root /tmp /var/log, and write the new hostname;
 --   5. check the copy, then offer to make this computer always boot from its
 --      own drive (two drives with Lua-OS are in it now), by rewriting the

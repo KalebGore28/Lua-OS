@@ -14,7 +14,7 @@
 # Each computer's own host name; without it, the computer case's nick is used
 /rootfs/etc/hostname
 # Each computer's own services (systemctl enable, your own units)
-/rootfs/etc/systemd/
+/rootfs/etc/systemd/system/
 # Packages installed on the dev computer itself (pacman -S), and their records
 /rootfs/var/lib/*
 /rootfs/var/cache/*
