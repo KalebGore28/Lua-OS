@@ -6,7 +6,8 @@
 local panels = require("panels")
 
 local NAMES = {button = "Button", stop = "Stop button", lever = "Lever", switch = "Switch", knob = "Knob",
-               display = "Display", light = "Light", screen = "Screen", module = "Module"}
+               encoder = "Encoder", display = "Display", gauge = "Gauge", clock = "Clock", light = "Light",
+               buzzer = "Buzzer", screen = "Screen", plug = "Blank plug", module = "Module"}
 
 return {
     name = "control_panel",
@@ -40,7 +41,7 @@ return {
             table.insert(parts, {
                 class = "input",
                 description = m.label,
-                position = NAMES[m.kind]:lower() .. " " .. m.number .. (m.pos and (", at " .. m.pos) or ""),
+                position = (NAMES[m.kind] or m.kind):lower() .. " " .. m.number .. (m.pos and (", at " .. m.pos) or ""),
                 type = m.type or "?"
             })
         end

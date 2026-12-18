@@ -1,6 +1,6 @@
 -- bin/buzzer.lua
 -- buzzer [WHICH] [WHAT] [HOW]   lists or plays the buzzer modules on
--- Modular Indicator Poles.
+-- Modular Indicator Poles and control panels.
 --
 -- A tool for the game's buildings, so it reads like plain words (the same
 -- pattern as indicator and router), while behaving like any other command:
@@ -28,7 +28,8 @@ local OK, FAIL, USAGE, INTERRUPTED = 0, 1, 2, 130
 
 local HELP = [[usage: buzzer [WHICH] [WHAT] [HOW]
 
-Lists or plays the buzzer modules on Modular Indicator Poles.
+Lists or plays the buzzer modules on Modular Indicator Poles and control
+panels.
 
   buzzer                       list them, numbered
   buzzer 2                     everything about number 2
@@ -41,8 +42,8 @@ Lists or plays the buzzer modules on Modular Indicator Poles.
   buzzer 2 on 440              a tone until Ctrl+C or buzzer stop
   buzzer stop                  silence
 
-WHICH   a nickname (the pole's, set in the game), a number from the list,
-        all, or a pole's device name like pole0. Left out: all.
+WHICH   a nickname (the pole's or panel's, set in the game), a number from
+        the list, all, or a device name like pole0 or panel0. Left out: all.
 WHAT    beep, play NOTES or a tune, on, stop.
 HOW     a pitch (Hz, a note, high, low); N times; short, long; fast, slow
 
@@ -146,7 +147,7 @@ local function buzzers()
             nick = nick,
             name = nick or ("buzzer " .. i),
             device = b.pole.dev.name,
-            place = b.modules > 1 and ("module " .. b.number .. " of " .. b.modules) or nil
+            place = b.place or (b.modules > 1 and ("module " .. b.number .. " of " .. b.modules) or nil)
         })
     end
     return list
@@ -372,8 +373,8 @@ return function(args, shell)
         return OK
     end
     if #list == 0 then
-        shell.eprint("buzzer: no buzzers found (connect a Modular Indicator Pole with a buzzer module to this " ..
-                         "computer's network)")
+        shell.eprint("buzzer: no buzzers found (connect a Modular Indicator Pole with a buzzer module, or a " ..
+                         "control panel with a buzzer on it, to this computer's network)")
         return FAIL
     end
     local entries = o.which or list

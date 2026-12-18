@@ -28,16 +28,39 @@ local panels = {
     EVENTS = 100,
     list = {},
     -- The kinds, as the panel command names them.
-    KINDS = {"button", "stop", "lever", "switch", "knob", "display", "light", "screen", "module"},
+    KINDS = {"button", "stop", "lever", "switch", "knob", "encoder", "display", "gauge", "clock", "light", "buzzer",
+             "screen", "plug", "module"},
     NOUNS = {button = "button", stop = "stop button", lever = "lever", switch = "switch", knob = "knob",
-             display = "display", light = "light", screen = "screen", module = "module"}
+             encoder = "encoder", display = "display", gauge = "gauge", clock = "clock", light = "light",
+             buzzer = "buzzer", screen = "screen", plug = "blank plug", module = "module"},
+    -- setBackgroundColor's number of arguments, per class: it differs (a
+    -- call with too few crashes the game), so only these are used.
+    BACKGROUND_ARGS = {GaugeModule = 3, MediumGaugeModule = 4, ClockModule = 4}
 }
 
 -- What each module class has, from FicsIt-Networks' docs. Only these are
 -- used: asking a module for something it doesn't have puts a warning in
 -- the game's console, even inside pcall.
+-- The mushroom buttons, the big gauge and the large clock have no page in
+-- the docs: they are given their smaller siblings' members (seen in-game:
+-- a mushroom button sends Trigger(true) like a push button), leaving out
+-- anything whose number of arguments differs between sizes.
 local MEMBERS = {
     ModuleButton = {"trigger", "setColor"},
+    MushroomPushbuttonModule = {"setColor", "state", "enabled", "operationalMode"},
+    MushroomPushbuttonModuleBig = {"setColor", "state", "enabled", "operationalMode"},
+    EncoderModule = {"enabled", "setColor"},
+    BuzzerModule = {"beep", "stop", "frequency", "volume", "attackTime", "attackCurve", "decayTime", "decayCurve",
+                    "isPlaying"},
+    GaugeModule = {"percent", "limit", "setColor", "setBackgroundColor"},
+    MediumGaugeModule = {"percent", "limit", "setColor", "setBackgroundColor"},
+    BigGaugeModule = {"percent", "limit", "setColor"},
+    -- A clock has setColor in the docs, but in-game it changes nothing on
+    -- either clock (the user tried both), so it is left out: its colours
+    -- are the face and the hands.
+    ClockModule = {"hand1", "hand2", "manualMode", "setBackgroundColor", "setHand1Color", "setHand2Color"},
+    LargeClockModule = {"hand1", "hand2", "manualMode"},
+    Build_ModulePlug_C = {},
     PushbuttonModule = {"Trigger", "setColor", "state", "enabled", "operationalMode"},
     ModuleStopButton = {"trigger"},
     ModuleSwitch = {"state"},
@@ -73,6 +96,16 @@ end
 -- FicsIt-Networks module classes, a subclass before its parent.
 local CLASSES = {
     {class = "ModuleStopButton", kind = "stop", label = "Stop button"},
+    {class = "MushroomPushbuttonModuleBig", kind = "button", label = "Big mushroom button"},
+    {class = "MushroomPushbuttonModule", kind = "button", label = "Mushroom button"},
+    {class = "EncoderModule", kind = "encoder", label = "Encoder"},
+    {class = "BuzzerModule", kind = "buzzer", label = "Buzzer"},
+    {class = "BigGaugeModule", kind = "gauge", label = "Big gauge"},
+    {class = "MediumGaugeModule", kind = "gauge", label = "Medium gauge"},
+    {class = "GaugeModule", kind = "gauge", label = "Gauge"},
+    {class = "LargeClockModule", kind = "clock", label = "Large clock"},
+    {class = "ClockModule", kind = "clock", label = "Clock"},
+    {class = "Build_ModulePlug_C", kind = "plug", label = "Blank plug"},
     {class = "PushbuttonModule", kind = "button", label = "Push button"},
     {class = "ModuleButton", kind = "button", label = "Button"},
     {class = "SwitchModule3Position", kind = "switch", label = "3-position switch"},
@@ -92,6 +125,8 @@ local CLASSES = {
 
 -- When a class can't be asked: words in the type's name, in this order.
 local WORDS = {
+    {"encoder", "encoder", "Encoder"}, {"buzzer", "buzzer", "Buzzer"}, {"gauge", "gauge", "Gauge"},
+    {"clock", "clock", "Clock"}, {"plug", "plug", "Blank plug"},
     {"stop", "stop", "Stop button"}, {"screen", "screen", "Screen"}, {"textdisplay", "display", "Text display"},
     {"microdisplay", "display", "Micro display"}, {"potw", "knob", "Potentiometer with display"},
     {"potentiometer", "knob", "Potentiometer"}, {"3position", "switch", "3-position switch"},
@@ -426,6 +461,13 @@ function panels.moduleEvent(self, dev, object, name, ...)
     elseif name == "PotRotate" then
         m.turns = m.turns + (a and -1 or 1)
         record(p, m, a and "left" or "right", m.turns, raw)
+    elseif name == "value" and m.kind == "encoder" then
+        -- An encoder says how far it turned since its last signal, not
+        -- where it is; the total is kept here.
+        if type(a) == "number" then
+            m.turns = m.turns + a
+        end
+        record(p, m, "turned", a, raw)
     elseif name == "valueChanged" or name == "value" then
         m.state = a
         record(p, m, "value", a, raw)
@@ -547,6 +589,26 @@ function panels.state(m)
         if type(s) == "boolean" then
             return s and "held" or ""
         end
+    elseif m.kind == "encoder" then
+        return "turned " .. m.turns .. " in all"
+    elseif m.kind == "gauge" then
+        local v, limit = read(o, "percent"), read(o, "limit")
+        if type(v) == "number" then
+            return ("%d%%"):format(math.floor(v * 100 + 0.5)) ..
+                       (type(limit) == "number" and (", limit %d%%"):format(math.floor(limit * 100 + 0.5)) or "")
+        end
+    elseif m.kind == "clock" then
+        -- The hands as the clock gives them (their units aren't in the docs).
+        local h1, h2, manual = read(o, "hand1"), read(o, "hand2"), read(o, "manualMode")
+        local hands = (type(h1) == "number" and type(h2) == "number") and
+                          ("hands %.3g %.3g"):format(h1, h2) or ""
+        if type(manual) == "boolean" then
+            return hands .. (hands ~= "" and ", " or "") .. (manual and "set by hand" or "game time")
+        end
+        return hands
+    elseif m.kind == "buzzer" then
+        local hz, playing = read(o, "frequency"), read(o, "isPlaying")
+        return (type(hz) == "number" and (("%g Hz"):format(hz)) or "") .. (playing == true and ", playing" or "")
     elseif m.kind == "screen" then
         local g = gpu:gpuFor(o)
         local looked = m.looking and (", looked at" .. (m.at and (" (" .. m.at .. ")") or "")) or ""

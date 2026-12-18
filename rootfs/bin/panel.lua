@@ -11,8 +11,10 @@
 --   panel watch | while read kind n what; do ...; done
 --
 -- Modules are named by kind and number on their panel: button 1, stop 1,
--- lever 1, switch 1, knob 1, display 1, light 1, screen 1 (panel 1 lists
--- them). PANEL can be left out when there is one panel.
+-- lever 1, switch 1, knob 1, encoder 1, display 1, gauge 1, clock 1,
+-- light 1, buzzer 1, screen 1 (panel 1 lists them). PANEL can be left out
+-- when there is one panel.
+local buzzer = require("buzzer")
 local colors = require("colors")
 local gpu = require("gpu")
 local panels = require("panels")
@@ -30,10 +32,19 @@ modules, and waits for or follows what happens on them.
   panel 1                      panel 1's modules: kind, place, state
   panel button 1 red           a button's light (a colour, a brightness, off)
   panel button 1 press         press it from here
+  panel button 1 mode latch    a push button: single (one signal), both
+                               (pressed and released) or latch (stays in)
   panel lever 1 on             on, off or flip
   panel switch 1 position 2    a 3-position switch: 0, 1 or 2
   panel knob 1 set 5           a potentiometer's value (range 0 10 too)
   panel knob 1 turn left       an endless one: turn left or right
+  panel gauge 1 set 75         a gauge's needle, in percent (limit 90: the
+                               red part starts there)
+  panel clock 1 hands 3 45     set a clock's hands (auto: back to game time)
+  panel clock 1 hands red blue the hands' colours (hand 2 green: just one)
+  panel buzzer 1 beep          one beep (beep 440: at that pitch); tunes and
+                               long notes: the buzzer command
+  panel gauge 1 background blue    a gauge's or clock's face colour
   panel display 1 show Ready   text on a display (\n starts a new line)
   panel display 1 size 3       its text size (mono on|off, clear)
   panel screen 1 show Hello    text on a screen module (needs a spare GPU)
@@ -48,7 +59,8 @@ modules, and waits for or follows what happens on them.
 
 PANEL   a nickname (set it in the game), a number from the list, all, or
         a device name like panel0. Left out when there is only one.
-MODULE  button stop lever switch knob display light screen, and a number;
+MODULE  button stop lever switch knob encoder display gauge clock light
+        buzzer screen plug, and a number;
         without a number: every module of that kind (wait: any of them).
 
 In scripts:
@@ -62,8 +74,16 @@ local KIND_WORDS = {
     button = "button", buttons = "button", stop = "stop", lever = "lever", levers = "lever", switch = "switch",
     switches = "switch", knob = "knob", knobs = "knob", potentiometer = "knob", pot = "knob", dial = "knob",
     display = "display", displays = "display", text = "display", light = "light", lights = "light",
-    indicator = "light", screen = "screen", screens = "screen", module = "module", modules = "module"
+    indicator = "light", screen = "screen", screens = "screen", module = "module", modules = "module",
+    encoder = "encoder", encoders = "encoder", gauge = "gauge", gauges = "gauge", meter = "gauge",
+    clock = "clock", clocks = "clock", buzzer = "buzzer", buzzers = "buzzer", beeper = "buzzer",
+    plug = "plug", plugs = "plug"
 }
+
+-- A push button's operationalMode.
+local MODES = {single = 0, one = 0, both = 1, double = 1, ["press-release"] = 1, latch = 2, latching = 2,
+               toggle = 2}
+local MODE_NAMES = {[0] = "single", [1] = "both", [2] = "latch"}
 
 local function nickOf(object)
     local ok, nick = pcall(function()
@@ -190,8 +210,8 @@ local function parseArgs(args, all)
     end
     if not o.action and words[1] then
         if not o.kind then
-            return nil, "'" .. words[1] .. "' isn't a module (button, stop, lever, switch, knob, display, " ..
-                       "light, screen) or a word I know"
+            return nil, "'" .. words[1] .. "' isn't a module (button, stop, lever, switch, knob, encoder, " ..
+                       "display, gauge, clock, light, buzzer, screen) or a word I know"
         end
         o.action = "set"
     end
@@ -390,12 +410,130 @@ local function set(m, words)
         return ok, ok and ("monospace " .. (on and "on" or "off")) or why
     end
 
-    -- A colour (button, stop, light, micro display, switch, knob).
+    if m.kind == "button" and first == "mode" then
+        local mode = MODES[words[2] and words[2]:lower() or ""]
+        if not mode then
+            return false, "mode single, both (pressed and released) or latch"
+        end
+        if not panels.has(m, "operationalMode") then
+            return false, "a " .. m.label:lower() .. " has one mode"
+        end
+        local ok, why = write(o, "operationalMode", mode)
+        return ok, ok and ("mode " .. MODE_NAMES[mode]) or why
+    elseif m.kind == "gauge" and (first == "set" or first == "limit" or tonumber(first)) then
+        local n = tonumber((first == "set" or first == "limit") and words[2] or first)
+        if not n or n < 0 or n > 100 then
+            return false, (first == "limit" and "limit" or "set") .. " needs a percent, 0 to 100"
+        end
+        -- The gauge takes 0 to 1.
+        local ok, why = write(o, first == "limit" and "limit" or "percent", n / 100)
+        return ok, ok and ((first == "limit" and "limit " or "set to ") .. n .. "%") or why
+    elseif m.kind == "clock" and (first == "hand" or (first == "hands" and colors.parse(words[2] or ""))) then
+        -- Hand colours: hands COLOUR [COLOUR], or hand 1|2 COLOUR. Each call
+        -- takes three numbers (in FicsIt-Networks' docs).
+        local paint = {}
+        if first == "hand" then
+            local n = tonumber(words[2])
+            if n ~= 1 and n ~= 2 then
+                return false, "hand 1 or hand 2, then a colour: hand 2 red"
+            end
+            paint[n] = words[3]
+        else
+            paint[1], paint[2] = words[2], words[3]
+        end
+        -- Every word checked first, so a bad one changes nothing.
+        local rgb = {}
+        for n = 1, 2 do
+            if paint[n] then
+                if not panels.has(m, "setHand" .. n .. "Color") then
+                    return false, "the hand colours of a " .. m.label:lower() ..
+                               " can't be set (FicsIt-Networks' docs don't say how)"
+                end
+                local r, g, b = colors.parse(paint[n])
+                if not r then
+                    return false, "'" .. paint[n] .. "' isn't a colour"
+                end
+                rgb[n] = {r, g, b}
+            end
+        end
+        local done = {}
+        for n = 1, 2 do
+            local c = rgb[n]
+            if c then
+                local ok, err = pcall(function()
+                    m.object["setHand" .. n .. "Color"](m.object, c[1], c[2], c[3])
+                end)
+                if not ok then
+                    return false, tostring(err)
+                end
+                insert(done, "hand " .. n .. " " .. colors.describe(c[1], c[2], c[3], 1))
+            end
+        end
+        return true, concat(done, ", ")
+    elseif m.kind == "clock" and (first == "hands" or first == "auto" or first == "time") then
+        if first == "auto" or first == "time" then
+            local ok, why = write(o, "manualMode", false)
+            return ok, ok and "showing game time" or why
+        end
+        local h1, h2 = tonumber(words[2]), tonumber(words[3])
+        if not h1 or not h2 then
+            return false, "hands needs two numbers (panel clock 1 shows what the clock uses now)"
+        end
+        local ok, why = write(o, "hand1", h1)
+        if ok then
+            ok, why = write(o, "hand2", h2)
+        end
+        return ok, ok and ("hands " .. h1 .. " " .. h2 .. " (auto: back to game time)") or why
+    elseif m.kind == "buzzer" and (first == "beep" or first == "stop" or first == "off") then
+        if first == "stop" or first == "off" then
+            buzzer:claim(o)
+            local ok, why = buzzer.stop(o)
+            return ok, ok and "stopped" or why
+        end
+        local hz = tonumber(words[2])
+        if hz then
+            if hz <= 0 then
+                return false, "a pitch is a number of Hz, like 440"
+            end
+            local ok, why = buzzer.set(o, "frequency", hz)
+            if not ok then
+                return false, why
+            end
+        end
+        buzzer:claim(o)
+        local ok, why = buzzer.beep(o)
+        return ok, ok and ("beeped" .. (hz and (" at " .. hz .. " Hz") or "")) or why
+    elseif first == "background" or first == "face" then
+        -- A face colour: the call's number of arguments differs per class.
+        local count = panels.BACKGROUND_ARGS[m.class or ""]
+        if not count then
+            return false, "a " .. m.label:lower() .. " has no face colour to set"
+        end
+        local r, g, b = colors.parse(words[2] or "")
+        if not r then
+            return false, "background needs a colour, like blue"
+        end
+        local ok, err = pcall(function()
+            if count == 3 then
+                o:setBackgroundColor(r, g, b)
+            else
+                o:setBackgroundColor(r, g, b, 0)
+            end
+        end)
+        return ok, ok and ("face " .. colors.describe(r, g, b, 1)) or tostring(err)
+    end
+
+    -- A colour (button, stop, light, micro display, switch, knob, encoder,
+    -- gauge, clock).
     local ok, what = setColor(m, words)
     if ok == nil then
         return false, "'" .. concat(words, " ") .. "' isn't something a " .. m.kind .. " can do (try panel --help)"
     end
     if not ok then
+        if m.kind == "clock" then
+            return false, "a clock's colours are its face and hands: try background " .. concat(words, " ") ..
+                       " or hands " .. concat(words, " ")
+        end
         return false, what
     end
     return true, "lit " .. what

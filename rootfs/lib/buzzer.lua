@@ -44,14 +44,28 @@ function buzzer.remove(self, dev)
     end
 end
 
---- Every buzzer module on every pole: {object, pole = {dev, object},
---- number (its module number on the pole), modules (how many the pole has)}.
+--- Every buzzer module on every pole, then every buzzer on a control
+--- panel: {object, pole = {dev, object} (the pole or panel), number (its
+--- module number there), modules (how many there are), place (a panel's:
+--- "buzzer 2", as the panel command numbers it)}. Both kinds have the same beep(), stop() and
+--- properties, in FicsIt-Networks' docs.
 function buzzer.list(self)
     local list = {}
     for _, pole in ipairs(self.poles) do
         local found, total = modpole.modulesOf(pole.object, "buzzer")
         for _, m in ipairs(found) do
             insert(list, {object = m.object, pole = pole, number = m.number, modules = total})
+        end
+    end
+    -- Loaded here, not at the top: lib/panels.lua loads much more.
+    local ok, panels = pcall(require, "panels")
+    if ok then
+        for _, p in ipairs(panels.list) do
+            local found = panels.modulesOf(p, "buzzer")
+            for _, m in ipairs(found) do
+                insert(list, {object = m.object, pole = {dev = p.dev, object = p.object}, number = m.number,
+                              modules = #found, place = "buzzer " .. m.number})
+            end
         end
     end
     return list
