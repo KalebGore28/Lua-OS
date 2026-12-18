@@ -3,6 +3,6 @@ PRETTY_NAME="Lua-OS 0.7"
 ID=luaos
 VERSION="0.7"
 VERSION_ID=0.7
-BUILD_ID=48
+BUILD_ID=50
 ANSI_COLOR="0;34"
 HOME_URL="https://github.com/KalebGore28/Lua-OS"

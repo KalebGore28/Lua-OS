@@ -62,8 +62,41 @@ local insert, remove, sort, concat = table.insert, table.remove, table.sort, tab
 
 local last_scan = nil
 
+-- Listing /dev worked at least once since this computer booted; when it
+-- last failed (ms), so a computer that never had it doesn't try every second.
+local drives_seen, drives_failed_at = false, nil
+local DRIVE_RETRY_MS = 30000
+
+--- The drives in /dev are gone. When FicsIt-Networks loads a save (from the
+--- game's menu) it carries on with the computers where they were, but
+--- without their filesystem: /dev and / are no longer mounted, so nothing
+--- can be read or written, and every failed listing costs the game a slow
+--- stack trace. Seen in-game 2026-12-18. A computer that had its drives
+--- restarts (a fresh boot mounts them); one that never had them waits.
+local function drivesGone(err)
+    drives_failed_at = computer.millis()
+    if drives_seen then
+        -- Mount them again if FicsIt-Networks lets us, so this lands in the
+        -- log, then start over.
+        pcall(filesystem.initFileSystem, "/dev")
+        if root_uuid then
+            pcall(filesystem.mount, "/dev/" .. root_uuid, "/")
+        end
+        log.warn("devices", "The drives in /dev are gone (", err, "): the game loaded a save and carried on ",
+            "with this computer without its filesystem. Restarting.")
+        pcall(log.flush)
+        computer.reset()
+        return
+    end
+    log.warn("devices", "Could not list the drives in /dev: ", err, " (trying again in ", DRIVE_RETRY_MS / 1000, " s)")
+end
+
 --- Finds the objects of one class on one bus. Errors are logged, not raised.
+--- nil when the bus could not be listed: what was found before is kept.
 local function listBus(bus, class)
+    if bus == "drive" and drives_failed_at and computer.millis() - drives_failed_at < DRIVE_RETRY_MS then
+        return nil
+    end
     local ok, found = pcall(function()
         if bus == "drive" then
             local drives = {}
@@ -93,10 +126,17 @@ local function listBus(bus, class)
         error("unknown bus '" .. tostring(bus) .. "'")
     end)
     if ok then
+        if bus == "drive" then
+            drives_seen, drives_failed_at = true, nil
+        end
         return found
     end
+    if bus == "drive" then
+        drivesGone(tostring(found))
+        return nil
+    end
     log.warn("devices", "Could not list ", bus, " ", tostring(class), ": ", found)
-    return {}
+    return nil
 end
 
 --- The index of the entry in `list` whose object is `object`, or nil.
@@ -223,9 +263,14 @@ function devices.scan(self, force)
 
     -- Everything present now, each with the first driver that matches it.
     local present = {}
+    local unlisted = {} -- buses that could not be listed: their devices stay
     for _, driver in ipairs(self.drivers) do
         for _, match in ipairs(driver.match) do
-            for _, object in ipairs(listBus(match.bus, match.class)) do
+            local found = listBus(match.bus, match.class)
+            if found == nil then
+                unlisted[match.bus] = true
+            end
+            for _, object in ipairs(found or {}) do
                 if (not match.type or devices.typeName(object) == match.type) and not indexOf(present, object) then
                     insert(present, {object = object, driver = driver, match = match})
                 end
@@ -234,7 +279,7 @@ function devices.scan(self, force)
     end
 
     for i = #self.list, 1, -1 do
-        if not indexOf(present, self.list[i].object) then
+        if not unlisted[self.list[i].bus] and not indexOf(present, self.list[i].object) then
             detach(self, i)
         end
     end

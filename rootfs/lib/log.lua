@@ -25,6 +25,13 @@
 -- once per tick. log.error() flushes straight away, so a crash still lands
 -- in the file.
 --
+-- Writing never raises: when the game loads a save it carries on with the
+-- computer without its filesystem, and files won't write ("filestream not
+-- open") until it restarts (lib/devices.lua notices and restarts it). Lines
+-- that can't be written are kept (up to max_unwritten bytes, the oldest
+-- dropped first) and tried again every retry_ms, and the console says so
+-- once.
+--
 -- Status lines, like systemd's at boot:
 --   log.status("OK", "net", "Found Network Card 1")
 --   log.status("FAILED", "fs", "Could not mount ", drive)
@@ -56,7 +63,13 @@ local log = {
     max_files = 4, -- HOSTNAME.log and .log.1 to .log.3
     rate_interval = 30000, -- ms
     rate_burst = 1000, -- lines one source may log in rate_interval
-    size = 0 -- bytes in the current file
+    size = 0, -- bytes in the current file
+    max_unwritten = 64 * 1024, -- bytes kept while the file can't be written
+    unwritten = nil, -- text waiting for the file, when a write failed
+    write_error = nil, -- why it failed, until a write works again
+    write_failed_at = nil, -- ms of the first failed write
+    write_tried_at = nil, -- ms of the last failed write
+    retry_ms = 5000 -- how often to try again while writes fail
 }
 
 -- The ring buffer: {ms = , level = , source = , text = }. A circle of
@@ -226,6 +239,25 @@ function log.configure()
     return bad
 end
 
+-- Appends text to a log file; true, or false and why. Never raises.
+local function append(name, text)
+    local file
+    local ok, err = pcall(function()
+        file = filesystem.open(path(name), "ab")
+        if not file then
+            error("could not open it", 0)
+        end
+        file:write(text)
+    end)
+    if file then
+        pcall(file.close, file)
+    end
+    if ok then
+        return true
+    end
+    return false, raw_tostring(err)
+end
+
 --- Starts a fresh log for this boot. Safe to call more than once.
 function log.start()
     if log.started then
@@ -238,11 +270,14 @@ function log.start()
     name = ok and name or "lua-os"
     log.file = log.file or name .. ".log"
     log.previous = log.previous or log.file .. ".1"
-    if not filesystem.exists(log.dir) then
-        filesystem.createDir(log.dir)
-    end
-    local bad = log.configure()
-    rotate()
+    pcall(function()
+        if not filesystem.exists(log.dir) then
+            filesystem.createDir(log.dir)
+        end
+    end)
+    local okConf, bad = pcall(log.configure)
+    bad = okConf and bad or {"(could not read it: " .. raw_tostring(bad) .. ")"}
+    local okRotate, rotateErr = pcall(rotate)
     if log.capture_print then
         -- print() keeps working as before, but its output is also saved.
         _G.print = function(...)
@@ -258,6 +293,9 @@ function log.start()
     local pending = log.buffer
     log.buffer = {}
     log.info("log", "---- boot ----")
+    if not okRotate then
+        log.warn("log", "Could not start a new log file: ", raw_tostring(rotateErr))
+    end
     for _, line in ipairs(bad) do
         log.warn("log", "Ignored a setting in ", log.conf, ": ", line)
     end
@@ -331,25 +369,56 @@ function log.flush()
     if not log.started then
         log.start()
     end
+    -- While writes fail, try again only now and then (each failure can cost
+    -- the game a slow stack trace); errors still try at once.
+    if log.write_error and now - (log.write_tried_at or 0) < log.retry_ms and
+        not log.buffer[#log.buffer]:find("^%[[ %d.]+%] ERROR") then
+        if #log.buffer >= log.max_buffer * 4 then
+            -- Keep memory bounded: fold the oldest into the unwritten text.
+            local text = concat(log.buffer, "\n") .. "\n"
+            log.buffer = {}
+            log.unwritten = ((log.unwritten or "") .. text):sub(-log.max_unwritten)
+        end
+        return
+    end
     local text = concat(log.buffer, "\n") .. "\n"
     log.buffer = {}
-    local file = filesystem.open(path(log.file), "ab")
-    if file then
-        file:write(text)
-        file:close()
+    if log.unwritten then
+        text = log.unwritten .. text
     end
+    local ok, err = append(log.file, text)
+    if not ok then
+        -- Keep it for the next flush, the newest lines first.
+        if #text > log.max_unwritten then
+            local cut = text:find("\n", #text - log.max_unwritten, true)
+            text = cut and text:sub(cut + 1) or text:sub(-log.max_unwritten)
+        end
+        log.unwritten = text
+        log.write_tried_at = now
+        if not log.write_error then
+            log.write_error, log.write_failed_at = err, now
+            console_print("log: could not write " .. path(log.file) .. ": " .. err ..
+                              " (lines are kept and written once it works)")
+        end
+        return
+    end
+    if log.write_error then
+        local note = ("[%9.3f] %-5s %s: %s\n"):format(now / 1000, "WARN", "log",
+            "Could not write this file for " .. ("%.1f"):format((now - log.write_failed_at) / 1000) ..
+                " s (" .. log.write_error .. "); the lines above were kept until it could")
+        append(log.file, note)
+        text = text .. note
+        log.write_error, log.write_failed_at, log.write_tried_at = nil, nil, nil
+    end
+    log.unwritten = nil
     log.size = log.size + #text
     if log.size >= log.max_file_size then
-        rotate()
+        pcall(rotate)
         local ms = computer and computer.millis and computer.millis() or 0
         local note = ("[%9.3f] %-5s %s: %s\n"):format(ms / 1000, "INFO", "log",
             "---- file full (" .. math.floor(log.max_file_size / 1024) .. "K); earlier lines are in " ..
             log.previous .. " ----")
-        local next_file = filesystem.open(path(log.file), "ab")
-        if next_file then
-            next_file:write(note)
-            next_file:close()
-        end
+        append(log.file, note)
         log.size = #note
     end
 end

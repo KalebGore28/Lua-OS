@@ -25,7 +25,8 @@ for _, step in ipairs(STEPS) do
     local ok, err = xpcall(filesystem.doFile, debug.traceback, path)
     if not ok then
         if log then
-            log.error("boot", "'", path, "' failed:\n", err)
+            -- Never let the logger hide why the step failed.
+            pcall(log.error, "boot", "'", path, "' failed:\n", err)
         end
         computer.panic(concat({"Boot step '", step, "' failed: ", tostring(err)}))
     end
