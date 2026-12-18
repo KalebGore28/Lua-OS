@@ -1,7 +1,8 @@
 -- bin/power.lua
 -- power [WHICH] [WHAT]   shows the game's power circuits: what is made and
--- used, the capacity, the most the machines could draw, batteries and the
--- fuse; resets a blown fuse; and waits for or follows changes.
+-- used, the capacity, the most the machines could draw, batteries, switches
+-- and the fuse; resets a blown fuse; turns power switches on and off; and
+-- waits for or follows changes.
 --
 -- A tool for the game's buildings, so it reads like plain words (the same
 -- pattern as machine and panel), while behaving like any other command:
@@ -24,6 +25,8 @@ pole connected by network cable, or a recipe machine.
   power 1                      circuit 1 in detail: made, used, the most its
                                machines could draw, batteries, fuse, and the
                                poles and machines on it
+  power batteries              every battery: charge, status, time until
+                               full or empty
   power 1 reset                turn a blown fuse back on
   power 1 watch                print what happens (fuse, circuits found or
                                gone), and the numbers every 10 s (-i SECONDS)
@@ -32,16 +35,26 @@ pole connected by network cable, or a recipe machine.
                                (or below 50%)
   power 1 wait battery full    until its batteries are full (or empty)
 
+  power switches               every power switch: on or off, its priority
+                               and the circuits on each side
+  power switch 1 on            turn switch 1 on (or off, or toggle)
+  power switch 1 priority 3    put a priority switch in priority group 3
+  power switch 1 wait off      until it turns off (wait on: until it is on)
+
 WHICH is a circuit's number, or all. With one circuit it can be left out.
+A switch is its number in power switches, its name (sw0), or the name you
+gave it in the game. With one switch it can be left out.
 
 In scripts:
   power 1 wait fuse && power 1 reset
   if power 1 wait used above 90% --timeout 60; then echo "nearly full"; fi
+  power switch pumps wait off && echo "the pumps lost power"
 
 Flags: --timeout SECONDS (wait gives up, exit 1)  -i --interval SECONDS
        (watch)  -q --quiet  -h --help]]
 
-local ACTIONS = {reset = "reset", watch = "watch", wait = "wait"}
+local ACTIONS = {reset = "reset", watch = "watch", wait = "wait", batteries = "batteries", battery = "batteries",
+                 switches = "switches", switch = "switch", sw = "switch"}
 
 local function percent(x)
     if type(x) ~= "number" or x ~= x then
@@ -61,24 +74,54 @@ local function fuseText(c)
     return c.fuse and "BLOWN" or "ok"
 end
 
+local mwh, duration = circuits.mwh, circuits.duration
+
+-- ", full in 59 min" or ", empty in 2 h", when the game says it will be.
+local function untilText(full, empty, status)
+    if status == "charging" and duration(full) then
+        return ", full in " .. duration(full)
+    elseif status == "draining" and duration(empty) then
+        return ", empty in " .. duration(empty)
+    end
+    return ""
+end
+
+-- The circuit's batteries together: charging or draining, from the flow
+-- (batteryInput: in while charging; less than 0 is taken as draining).
 local function batteryText(c)
     local b = c.batteries
     if not b then
         return "none"
     end
-    local text = ("%s of %s (%s)"):format(mw(b.store), mw(b.capacity), percent((b.percent or 0) / 100))
-    if type(b.input) == "number" and b.input > 0 then
-        text = text .. (", charging %s"):format(mw(b.input))
-    elseif type(b.output) == "number" and b.output > 0 then
-        text = text .. (", draining %s"):format(mw(b.output))
+    local text = ("%s of %s (%s)"):format(mwh(b.store), mwh(b.capacity), percent(b.fraction))
+    local status
+    if type(b.input) == "number" and b.input > 0.01 then
+        status, text = "charging", text .. (", charging at %s"):format(mw(b.input))
+    elseif type(b.input) == "number" and b.input < -0.01 then
+        status, text = "draining", text .. (", draining at %s"):format(mw(-b.input))
     end
-    return text
+    return text .. untilText(b.full, b.empty, status)
+end
+
+-- One battery: "bat0: 1.02 MWh (1%), charging, full in 59 min".
+local function cellText(b)
+    return ("%s: %s (%s), %s%s"):format(b.dev.name, mwh(b.store), percent(b.fraction), b.status or "?",
+        untilText(b.full, b.empty, b.status))
+end
+
+-- One switch: 'sw1 "Pumps": on, priority 3, Priority Power Switch, circuit 1
+-- on both sides'.
+local function switchText(sw)
+    return ("%s: %s%s, %s, %s"):format(circuits.switchName(sw), sw.on and "on" or "off",
+        sw.priority ~= nil and (", priority " .. tostring(sw.priority)) or "", circuits.buildingName(sw.dev),
+        circuits.sidesText(sw))
 end
 
 --- One line about a circuit, for the list and for watch.
 local function summary(c)
-    return ("circuit %d: %s used of %s (%s), made %s, fuse %s"):format(c.number, mw(c.used), mw(c.capacity),
-        percent(share(c)), mw(c.made), fuseText(c))
+    return ("circuit %d: %s used of %s (%s), made %s, fuse %s%s"):format(c.number, mw(c.used), mw(c.capacity),
+        percent(share(c)), mw(c.made), fuseText(c), c.batteries and (", batteries " .. percent(c.batteries.fraction))
+        or "")
 end
 
 local function show(list, shell)
@@ -106,11 +149,22 @@ local function details(c, shell)
     shell.print("  max draw:      " .. mw(c.max) .. ", if every machine on it ran at once" .. warn)
     shell.print("  fuse:          " .. (c.fuse and ("BLOWN (power " .. c.number .. " reset turns it back on)") or "ok"))
     shell.print("  batteries:     " .. batteryText(c))
+    for _, cell in ipairs(c.cells) do
+        shell.print("                 " .. cellText(cell))
+    end
     local names = {}
     for _, p in ipairs(c.poles) do
         insert(names, p.name .. " (" .. circuits.poleName(p) .. ")")
     end
     shell.print("  poles:         " .. (#names > 0 and concat(names, ", ") or "none on this network"))
+    if #c.switches > 0 then
+        local sws = {}
+        for _, sw in ipairs(c.switches) do
+            insert(sws, ("%s (%s%s)"):format(circuits.switchName(sw), sw.on and "on" or "off",
+                sw.priority ~= nil and (", priority " .. tostring(sw.priority)) or ""))
+        end
+        shell.print("  switches:      " .. concat(sws, ", "))
+    end
     local okM, machines = pcall(require, "machines")
     local ms = {}
     for _, entry in ipairs(c.machines) do
@@ -169,6 +223,9 @@ local function parseArgs(args, list)
     end
     if words[1] then
         o.action = ACTIONS[words[1]:lower()]
+        if o.action == "switch" and o.which then
+            return nil, "a switch isn't on one circuit (try power switch 1 on, or power 1 switches)"
+        end
         if not o.action then
             return nil, "'" .. words[1] .. "' isn't something power can do (try power --help)"
         end
@@ -176,6 +233,142 @@ local function parseArgs(args, list)
     end
     o.rest = words
     return o
+end
+
+local SWITCH_ACTIONS = {on = true, off = true, toggle = true, priority = true, wait = true}
+
+-- The switch a word names: its number in power switches, its device name,
+-- or the name the player gave it.
+local function findSwitch(word, list)
+    local w = word:lower()
+    local n = tonumber(w)
+    if n then
+        return list[math.floor(n)]
+    end
+    for _, sw in ipairs(list) do
+        if sw.dev.name:lower() == w or (sw.tag and sw.tag:lower() == w) then
+            return sw
+        end
+    end
+    return nil
+end
+
+-- Waits up to `ms` for a switch to read `on` (the game can take a moment).
+local function settle(sw, on, ms, shell)
+    local deadline = computer.millis() + ms
+    while sw.on ~= on and computer.millis() < deadline do
+        if not shell.tick() then
+            return false
+        end
+        circuits.readSwitch(sw)
+    end
+    return sw.on == on
+end
+
+-- power switch [WHICH] [on|off|toggle|priority N|wait on|off]
+local function switchCommand(o, shell)
+    local list, words = circuits.switches, o.rest
+    if #list == 0 then
+        shell.eprint("power: no power switches found (run a network cable from this computer's network to a " ..
+                         "Power Switch)")
+        return FAIL
+    end
+    local sw
+    if words[1] and not (SWITCH_ACTIONS[words[1]:lower()] and #list == 1) then
+        sw = findSwitch(words[1], list)
+        if not sw and SWITCH_ACTIONS[words[1]:lower()] then
+            shell.eprint(("power: which switch? There are %d (see power switches)"):format(#list))
+            return USAGE
+        elseif not sw then
+            shell.eprint(("power: there is no switch '%s' (%d found: see power switches)"):format(words[1], #list))
+            return USAGE
+        end
+        table.remove(words, 1)
+    elseif #list == 1 then
+        sw = list[1]
+    else
+        shell.eprint(("power: which switch? There are %d (see power switches)"):format(#list))
+        return USAGE
+    end
+    local what = words[1] and words[1]:lower()
+    if not what then
+        shell.print(switchText(sw))
+        return OK
+    end
+    if what == "on" or what == "off" or what == "toggle" then
+        local on = what == "on" or (what == "toggle" and not sw.on)
+        if sw.on == on then
+            if not o.quiet then
+                shell.print(("%s is already %s"):format(circuits.switchName(sw), on and "on" or "off"))
+            end
+            return OK
+        end
+        local ok, why = circuits:setSwitch(sw, on)
+        if not ok then
+            shell.eprint(("power: %s: could not turn it %s: %s"):format(circuits.switchName(sw), on and "on" or
+                "off", why))
+            return FAIL
+        end
+        if not settle(sw, on, 2000, shell) then
+            shell.eprint(("power: %s: the game still shows it %s"):format(circuits.switchName(sw), sw.on and "on" or
+                "off"))
+            return FAIL
+        end
+        if not o.quiet then
+            shell.print(switchText(sw))
+        end
+        return OK
+    elseif what == "priority" then
+        local n = tonumber(words[2] or "")
+        if not n or n ~= math.floor(n) or n < 0 then
+            shell.eprint("power: priority needs a whole number, like power switch 1 priority 3")
+            return USAGE
+        end
+        local ok, why = circuits:setPriority(sw, n)
+        if not ok then
+            shell.eprint(("power: %s: could not set its priority: %s"):format(circuits.switchName(sw), why))
+            return FAIL
+        end
+        if sw.priority ~= n then
+            shell.eprint(("power: %s: the game kept priority %s"):format(circuits.switchName(sw),
+                tostring(sw.priority)))
+            return FAIL
+        end
+        if not o.quiet then
+            shell.print(switchText(sw))
+        end
+        return OK
+    elseif what == "wait" then
+        local want = words[2] and words[2]:lower()
+        if want ~= "on" and want ~= "off" then
+            shell.eprint("power: wait for what? (power switch 1 wait on, or wait off)")
+            return USAGE
+        end
+        local on = want == "on"
+        local deadline = o.timeout and (computer.millis() + o.timeout * 1000) or nil
+        local lastLook = 0
+        while true do
+            if computer.millis() - lastLook >= 500 then
+                lastLook = computer.millis()
+                circuits:refresh(true)
+                if sw.on == on then
+                    if not o.quiet then
+                        shell.print(switchText(sw))
+                    end
+                    return OK
+                end
+            end
+            if not shell.tick() then
+                return INTERRUPTED
+            end
+            if deadline and computer.millis() >= deadline then
+                return FAIL
+            end
+        end
+    end
+    shell.eprint("power: '" .. words[1] .. "' isn't something a switch can do (on, off, toggle, priority N, " ..
+                     "wait on, wait off)")
+    return USAGE
 end
 
 -- What `wait` waits for: a test of a circuit, and what to print when it holds.
@@ -205,12 +398,12 @@ local function waitTest(rest)
     elseif first == "battery" or first == "batteries" then
         if w[2] == "full" then
             return function(c)
-                return c.batteries ~= nil and (c.batteries.percent or 0) >= 99.5
-            end, nil
+                return c.batteries ~= nil and (c.batteries.fraction or 0) >= 0.995
+            end, "its batteries are full"
         elseif w[2] == "empty" then
             return function(c)
-                return c.batteries ~= nil and (c.batteries.percent or 100) <= 0.5
-            end, nil
+                return c.batteries ~= nil and (c.batteries.fraction or 1) <= 0.005
+            end, "its batteries are empty"
         end
     end
     return nil
@@ -228,6 +421,20 @@ return function(args, shell)
         shell.print(HELP)
         return OK
     end
+    if o.action == "switch" then
+        return switchCommand(o, shell)
+    end
+    if o.action == "switches" and not o.which then
+        if #circuits.switches == 0 then
+            shell.eprint("power: no power switches found (run a network cable from this computer's network to a " ..
+                             "Power Switch)")
+            return FAIL
+        end
+        for i, sw in ipairs(circuits.switches) do
+            shell.print(("%d  %s"):format(i, switchText(sw)))
+        end
+        return OK
+    end
     if #list == 0 then
         shell.eprint("power: no power circuits found (run a network cable from this computer's network to a power " ..
                          "pole, or to a machine on the circuit)")
@@ -240,6 +447,44 @@ return function(args, shell)
             details(entries[1], shell)
         else
             show(entries, shell)
+        end
+        return OK
+    end
+
+    if o.action == "batteries" then
+        local any = false
+        for _, c in ipairs(entries) do
+            for _, cell in ipairs(c.cells) do
+                any = true
+                shell.print(cellText(cell) .. (#list > 1 and (" (circuit " .. c.number .. ")") or ""))
+            end
+        end
+        if not any then
+            shell.eprint("power: no batteries found (run a network cable from this computer's network to a " ..
+                             "Power Storage)")
+            return FAIL
+        end
+        return OK
+    end
+
+    if o.action == "switches" then
+        local any = false
+        for i, sw in ipairs(circuits.switches) do
+            for _, c in ipairs(entries) do
+                local on = false
+                for _, other in ipairs(c.switches) do
+                    on = on or other == sw
+                end
+                if on then
+                    any = true
+                    shell.print(("%d  %s"):format(i, switchText(sw)))
+                    break
+                end
+            end
+        end
+        if not any then
+            shell.eprint("power: no power switches on that circuit")
+            return FAIL
         end
         return OK
     end
@@ -299,6 +544,10 @@ return function(args, shell)
                     if ev.what == "fuse" then
                         text = ("circuit %d: the fuse %s"):format(c.number, ev.value == "blown" and "blew" or
                             "is back on")
+                    elseif ev.what == "battery" then
+                        text = cellText(ev.battery)
+                    elseif ev.what == "switch" or ev.what == "priority" then
+                        text = switchText(ev.switch)
                     elseif ev.what == "found" then
                         text = "found " .. summary(c)
                     else
