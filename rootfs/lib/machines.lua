@@ -40,6 +40,13 @@
 -- connections (PipeConnection: isConnected, fluidBoxContent in m³,
 -- fluidBoxFlowThrough in m³/s; there is no getFluidType()).
 --
+-- And with a Particle Accelerator (2026-12-18): cycleTime follows the clock
+-- speed (48 s for a 120 s recipe at 250%), and powerConsumProducing is what
+-- it draws right now: it swings over each cycle (500 to 1500 MW for Nuclear
+-- Pasta at 100%, about 5050 MW at most at 250%). So the lowest and highest
+-- draw seen while working are kept (m.drawLow, m.drawHigh), and start again
+-- when the recipe or clock speed changes.
+--
 -- self.list: {dev, object, name (Constructor, ...), state (see STATES),
 --   made (cycles since boot), progress, events = {{seq, at, what, ...}}}.
 local objects = require("objects")
@@ -291,6 +298,19 @@ function machines.update(self, m)
     end
     local moving = type(progress) == "number" and type(m.progress) == "number" and progress ~= m.progress
     m.progress = progress
+    -- The draw while working, lowest and highest, for this recipe and speed.
+    local potential = read(o, "potential")
+    local drawKey = tostring(recipeName) .. "@" .. tostring(potential)
+    if drawKey ~= m.drawKey then
+        m.drawKey, m.drawLow, m.drawHigh = drawKey, nil, nil
+    end
+    if moving and standby ~= true then
+        local draw = read(o, "powerConsumProducing")
+        if type(draw) == "number" and draw == draw then
+            m.drawLow = math.min(m.drawLow or draw, draw)
+            m.drawHigh = math.max(m.drawHigh or draw, draw)
+        end
+    end
     local now = computer.millis()
     if standby ~= true and m.standby == true then
         m.resumedAt = now

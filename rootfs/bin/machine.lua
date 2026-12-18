@@ -100,6 +100,17 @@ local function stateText(m)
     return text
 end
 
+-- "4 MW", "450 MW", "2.5 GW".
+local function megawatts(value)
+    if type(value) ~= "number" then
+        return "?"
+    end
+    if value >= 1000 then
+        return (("%.2f"):format(value / 1000):gsub("%.?0+$", "") .. " GW")
+    end
+    return (("%.0f MW"):format(value))
+end
+
 local function itemsText(items)
     local parts = {}
     for _, it in ipairs(items) do
@@ -141,8 +152,14 @@ local function details(e, shell)
             (hi <= 1 and "; power shards raise it" or "") .. ")") or ""))
     local mw = read(o, "powerConsumProducing")
     local has = machines.power(m)
-    shell.print("  power:         " .. (type(mw) == "number" and ("%g MW when working"):format(mw) or "?") ..
-        (has == false and ", none now" or ""))
+    local text = type(mw) == "number" and (megawatts(mw) .. " when working") or "?"
+    -- Some (the Particle Accelerator) draw more and less over each cycle.
+    local low, high = m.drawLow, m.drawHigh
+    if low and high and high - low > math.max(1, high * 0.01) then
+        text = megawatts(mw) .. " now; it swings with the cycle (" .. megawatts(low) .. " to " .. megawatts(high) ..
+                   " seen at this clock speed)"
+    end
+    shell.print("  power:         " .. text .. (has == false and ", none now" or ""))
     local productivity = read(o, "productivity")
     if type(productivity) == "number" then
         shell.print("  productivity:  " .. percent(productivity) .. " (the game's average)")

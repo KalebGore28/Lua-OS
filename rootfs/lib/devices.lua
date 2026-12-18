@@ -14,7 +14,9 @@
 --       },
 --       -- A match can also give `type` (like "Build_GPU_T1_C") to take only
 --       -- objects of that type, as Linux matches PCI IDs: GPU T1 and T2
---       -- cards are both FINComputerGPU.
+--       -- cards are both FINComputerGPU. Or `types`, a list of Lua patterns
+--       -- (like "^Build_PowerPole"), for game buildings with no class of
+--       -- their own in FicsIt-Networks: they are matched as Buildable.
 --       prefix = "gpu",                    -- devices are named gpu0, gpu1, ...
 --       letters = false,                   -- true: sda, sdb, ... instead
 --       probe = function(dev) end,         -- a device was found; return false, err to refuse it
@@ -181,6 +183,17 @@ function devices.typeName(object)
     return objects.typeName(object)
 end
 
+--- Does the object's type fit one of the patterns?
+function devices.typeMatches(object, patterns)
+    local name = devices.typeName(object)
+    for _, pattern in ipairs(patterns) do
+        if name:find(pattern) then
+            return true
+        end
+    end
+    return false
+end
+
 --- Loads every driver in /lib/modules/<subsystem>/.
 function devices.loadModules(self)
     if not filesystem.isDir(self.MODULE_DIR) then
@@ -275,7 +288,8 @@ function devices.scan(self, force)
                 unlisted[match.bus] = true
             end
             for _, object in ipairs(found or {}) do
-                if (not match.type or devices.typeName(object) == match.type) and not indexOf(present, object) then
+                if (not match.type or devices.typeName(object) == match.type) and
+                    (not match.types or devices.typeMatches(object, match.types)) and not indexOf(present, object) then
                     insert(present, {object = object, driver = driver, match = match})
                 end
             end
