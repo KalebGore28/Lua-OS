@@ -163,32 +163,55 @@ return function(process, api)
         return require("sh/exec").shCommand(process, api)
     end
     local gpuLib = require("gpu")
-    -- The shell in the process table: a login shell on tty1. Like an
-    -- interactive bash it ignores TERM, INT and HUP; it can't be killed or
-    -- stopped, as nothing would give the terminal back.
+    local utmp = require("utmp")
+    -- A remote login (an ssh session, from bin/sshd): it draws on a
+    -- pseudo-terminal (lib/pty.lua) instead of a GPU, its keys come from the
+    -- other computer, and it ends with exit (or Ctrl+D) or when the
+    -- connection goes. term = {gpu, tty ("pts/0"), ppid, from, hungUp()}.
+    local term = type(api) == "table" and api.terminal or nil
+    local tty = term and term.tty or "tty1"
+    local logout = nil -- the exit status, once exit asks to end a remote login
+    -- The shell in the process table: a login shell on its terminal. Like an
+    -- interactive bash it ignores TERM, INT and HUP on the console; it can't
+    -- be killed or stopped there, as nothing would give the terminal back. A
+    -- remote one ends on HUP, TERM or KILL, as a dropped connection would.
     if process and process.entry then
         local entry = process.entry
-        entry.comm, entry.args, entry.tty = "sh", "-sh", "tty1"
+        entry.comm, entry.args, entry.tty = "sh", "-sh", tty
+        if term then
+            entry.ppid = term.ppid or entry.ppid
+        end
         entry.state = function()
             return "Ss"
         end
         entry.signal = function(name)
+            if term and (name == "HUP" or name == "TERM" or name == "KILL") then
+                logout = logout or 129
+                return true
+            end
             if name == "KILL" or name == "STOP" then
                 return false, "Operation not permitted"
             end
             return true
         end
     end
-    -- Wait for a GPU with a screen (a Screen Driver card or a networked
-    -- screen). The main loop looks for new hardware every second.
-    local has_screen, gpu = gpuLib:add_lessor(process)
-    if not has_screen then
-        log.status("WARN", "sh", "No GPU with a screen yet; waiting for one")
-        repeat
-            coroutine.yield()
-            has_screen, gpu = gpuLib:add_lessor(process)
-        until has_screen
+    local gpu
+    if term then
+        gpu = term.gpu
+    else
+        -- Wait for a GPU with a screen (a Screen Driver card or a networked
+        -- screen). The main loop looks for new hardware every second.
+        local has_screen
+        has_screen, gpu = gpuLib:add_lessor(process)
+        if not has_screen then
+            log.status("WARN", "sh", "No GPU with a screen yet; waiting for one")
+            repeat
+                coroutine.yield()
+                has_screen, gpu = gpuLib:add_lessor(process)
+            until has_screen
+        end
     end
+    utmp.login(tty, term and term.from)
     local width, height = gpu:getSize()
 
     local lines = {} -- output so far: each line is a list of {text, color}, cut to the screen width
@@ -613,7 +636,7 @@ return function(process, api)
         if stage.env then
             api.env = setmetatable(stage.env, {__index = shell.env})
         end
-        api.tty = "tty1"
+        api.tty = tty
         api.pid = stage.pid
 
         --- True after Ctrl+C or kill (without waiting, unlike tick()).
@@ -771,7 +794,7 @@ return function(process, api)
                 ppid = process and process.pid or 1,
                 comm = stage.name or "sh",
                 args = concat(args, " "),
-                tty = "tty1",
+                tty = tty,
                 state = function()
                     local state = "S"
                     if job.state == "Stopped" then
@@ -1192,8 +1215,14 @@ return function(process, api)
             return status
         end
     end
-    -- exit: the login shell can't end (nothing would give a prompt back).
-    host.builtins.exit = function(c)
+    -- exit: the console's login shell can't end (nothing would give a
+    -- prompt back); a remote one logs out.
+    host.builtins.exit = function(c, args)
+        if term then
+            local n = tonumber(args and args[1])
+            logout = n and math.floor(n) % 256 or (c.status or 0)
+            return logout
+        end
         c:eprint("sh: exit: this is the login shell; use poweroff or reboot")
         return 1
     end
@@ -1535,6 +1564,12 @@ return function(process, api)
             stdin_eof = true -- Ctrl+D: end of input
             return
         end
+        if term and not fg and not pending and key == KEY_D and held(modifiers, MOD_CTRL) and input == "" then
+            -- Ctrl+D at an empty prompt logs out of a remote login, like bash.
+            shell.print(prompt() .. "logout")
+            logout = ctx.status or 0
+            return
+        end
         if fg and key ~= KEY_BACKSPACE then
             -- While a command runs, only typing ahead is allowed.
             return
@@ -1565,6 +1600,21 @@ return function(process, api)
         dirty = true
     end
 
+    --- A remote login's greeting: /etc/motd (the logo) and where it is.
+    local function greetRemote()
+        local motd = readFile("/etc/motd")
+        if motd then
+            for line in (motd:gsub("\n+$", "") .. "\n"):gmatch("(.-)\n") do
+                shell.printSpans({{line, COLORS.blue}})
+            end
+            shell.print("")
+        end
+        local u = require("release").uname()
+        shell.print(("%s on %s (%s), from %s."):format(u.pretty or u.sysname or "Lua-OS", shell.env.HOSTNAME, tty,
+            tostring(term.from or "?")))
+        shell.print("Type exit (or Ctrl+D) to log out. Type 'help' for commands.")
+    end
+
     --- Boot screen: status lines, /etc/issue, then /etc/motd (the logo).
     local function greet()
         printStatuses()
@@ -1576,7 +1626,7 @@ return function(process, api)
             -- machine, \n hostname, \l terminal.
             local u = require("release").uname()
             local codes = {s = u.sysname, S = u.pretty, r = u.release, v = u.version, m = u.machine,
-                           n = shell.env.HOSTNAME, l = "tty1", ["\\"] = "\\"}
+                           n = shell.env.HOSTNAME, l = tty, ["\\"] = "\\"}
             issue = issue:gsub("\\(.)", function(c)
                 return codes[c] or ("\\" .. c)
             end)
@@ -1594,6 +1644,9 @@ return function(process, api)
     end
 
     function handleEvent(e)
+        if e[1] == "OnKeyDown" or e[1] == "OnKeyChar" then
+            utmp.touch(tty)
+        end
         if raw then
             insert(raw, e)
             return
@@ -1619,15 +1672,61 @@ return function(process, api)
 
     --- Shows what changed since the last tick: new status lines, then the screen.
     function refresh()
-        printStatuses() -- hardware added or removed since the last tick
+        if not term then
+            printStatuses() -- hardware added or removed since the last tick (the console's)
+        end
         if dirty and not raw then
             draw()
         end
     end
 
-    greet()
+    --- A remote login ends: like SIGHUP when a terminal goes, every job
+    --- is told to stop (tick() returns false), and killed if it hasn't
+    --- after 2 s.
+    local function hangUp()
+        local all = {}
+        if fg then
+            insert(all, fg)
+        end
+        for _, job in pairs(jobs) do
+            if job ~= fg then
+                insert(all, job)
+            end
+        end
+        for _, job in ipairs(all) do
+            signalJob(job, "HUP")
+        end
+        local deadline = computer.millis() + 2000
+        while computer.millis() < deadline do
+            resumeJobs()
+            local left = false
+            for _, job in ipairs(all) do
+                left = left or (job.state ~= "Done" and job.co ~= nil)
+            end
+            if not left then
+                break
+            end
+            coroutine.yield()
+        end
+        for _, job in ipairs(all) do
+            if job.state ~= "Done" then
+                killJob(job)
+            end
+        end
+    end
+
+    if term then
+        greetRemote()
+    else
+        greet()
+    end
     profile()
     while true do
+        if term and (logout or term.hungUp()) then
+            hangUp()
+            utmp.logout(tty)
+            return logout or 129
+        end
         pumpEvents()
         resumeJobs() -- background jobs run while the prompt waits
         printNotes()

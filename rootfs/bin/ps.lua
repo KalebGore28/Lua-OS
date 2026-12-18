@@ -3,7 +3,8 @@
 --
 -- Everything in the process table (see lib/process.lua): init, the shell,
 -- each command it runs (each command of a pipeline) and the services. With
--- no option, the processes on this terminal (tty1). Both styles work:
+-- no option, the processes on this terminal (tty1, or pts/N over ssh).
+-- Both styles work:
 --   ps -ef    every process, with parent PID and whole command line
 --   ps aux    every process, BSD style, with %CPU and state
 -- STAT: R running, S waiting, T stopped; + in the foreground, s session leader.
@@ -78,6 +79,7 @@ function ps.run(opts, shell)
     local pids = set(opts.pid, tonumber)
     local names = set(opts.C)
     local now = computer.millis()
+    local tty = shell.tty or "tty1" -- this terminal: tty1, or pts/N in an ssh session
 
     local rows = {}
     for _, entry in ipairs(processLib.list()) do
@@ -87,12 +89,12 @@ function ps.run(opts, shell)
         elseif opts.e then
             selected = true
         elseif bsd_style then
-            selected = (bsd.a or entry.tty == "tty1") and (bsd.x or entry.tty ~= "?")
+            selected = (bsd.a or entry.tty == tty) and (bsd.x or entry.tty ~= "?")
             if bsd.a and bsd.x then
                 selected = true
             end
         else
-            selected = entry.tty == "tty1"
+            selected = entry.tty == tty
         end
         if selected then
             rows[#rows + 1] = entry

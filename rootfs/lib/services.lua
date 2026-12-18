@@ -548,8 +548,76 @@ function services.disable(self, name)
     return true
 end
 
+-- Presets (like systemd's): /lib/systemd/system-preset/*.preset list
+-- services Lua-OS turns on by itself, "enable NAME.service" a line. Each is
+-- enabled once per computer; PRESETS_DONE remembers which, so a service
+-- disabled afterwards stays off.
+services.PRESET_DIR = "/lib/systemd/system-preset"
+services.PRESETS_DONE = "/var/lib/luaos/presets-applied"
+
+local function readLines(path)
+    local lines = {}
+    for line in ((files.read(path) or "") .. "\n"):gmatch("(.-)\n") do
+        insert(lines, line)
+    end
+    return lines
+end
+
+--- Enables the presets this computer hasn't had yet. Returns the names.
+function services.applyPresets(self)
+    local done, names = {}, {}
+    for _, line in ipairs(readLines(services.PRESETS_DONE)) do
+        if line ~= "" then
+            done[line] = true
+        end
+    end
+    local files_ = files.list(services.PRESET_DIR)
+    table.sort(files_)
+    for _, file in ipairs(files_) do
+        if file:match("%.preset$") then
+            for _, line in ipairs(readLines(services.PRESET_DIR .. "/" .. file)) do
+                local name = line:match("^%s*enable%s+(%S+)")
+                name = name and services.unitName(name)
+                if name and not done[name] then
+                    done[name] = true
+                    insert(names, name)
+                    if not services.isEnabled(name) then
+                        local ok, err = self:enable(name)
+                        if ok then
+                            log.info("systemd", "Enabled ", name, " (a preset)")
+                        else
+                            log.warn("systemd", "Could not enable ", name, " (a preset): ", err)
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if #names > 0 then
+        local all = {}
+        for name in pairs(done) do
+            insert(all, name)
+        end
+        table.sort(all)
+        local dir = ""
+        for part in services.PRESETS_DONE:match("^(.*)/[^/]+$"):gmatch("[^/]+") do
+            dir = dir .. "/" .. part
+            if not filesystem.isDir(dir) then
+                files.mkdir(dir)
+            end
+        end
+        local ok, f = pcall(filesystem.open, services.PRESETS_DONE, "w")
+        if ok and f then
+            f:write(concat(all, "\n") .. "\n")
+            f:close()
+        end
+    end
+    return names
+end
+
 --- Boot: starts every enabled service, showing systemd's status lines.
 function services.startEnabled(self)
+    pcall(self.applyPresets, self)
     for _, name in ipairs(files.list(services.WANTS_DIR)) do
         if name:match("%.service$") then
             local ok, err = self:start(name)

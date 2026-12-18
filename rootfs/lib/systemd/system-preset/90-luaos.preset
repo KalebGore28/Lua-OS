@@ -1,0 +1,5 @@
+# Services Lua-OS turns on by itself, like systemd's presets: each one is
+# enabled once on every computer (the first boot with a build that lists
+# it). "systemctl disable NAME" afterwards sticks: it isn't turned on again.
+enable luaos-updated.service
+enable sshd.service
