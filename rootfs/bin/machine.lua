@@ -1,0 +1,498 @@
+-- bin/machine.lua
+-- machine [WHICH] [WHAT]   lists the game's recipe machines (Constructor,
+-- Assembler, Smelter, ...), sets their recipe, clock speed and standby, and
+-- waits for or follows what they make.
+--
+-- A tool for the game's buildings, so it reads like plain words (the same
+-- pattern as scanner and panel), while behaving like any other command:
+-- --help, an exit status, errors on stderr, output you can grep. wait and
+-- watch are made for scripts:
+--   while machine 1 wait made; do echo "another plate"; done
+--   machine watch | while read line; do ...; done
+local machines = require("machines")
+
+local insert, concat = table.insert, table.concat
+local OK, FAIL, USAGE, INTERRUPTED = 0, 1, 2, 130
+local read, call = machines.read, machines.call
+
+local HELP = [[usage: machine [WHICH] [WHAT]
+
+Lists the recipe machines on the network (Constructor, Assembler, Smelter,
+Foundry, ...), sets them, and waits for or follows what they make.
+
+  machine                      list them, numbered
+  machine 1                    everything about number 1
+  machine 1 recipes            what it can make (recipes iron: just those)
+  machine 1 recipe Iron Plate  make that (a name, part of one, or a number
+                               from recipes)
+  machine 1 clock 50           clock speed in percent (power shards raise
+                               the most it takes)
+  machine 1 pause              standby; start (or resume) runs it again
+  machine watch                a line for each thing made and each change
+  machine 1 wait made          until it finishes a cycle (made 5: five)
+  machine 1 wait stopped       until it stops (no input, output full,
+                               paused, no power); wait working: until it runs
+  machine 1 wait output 50     until its output holds 50 items
+
+WHICH   a nickname (set it in the game), a number from the list, all, a
+        kind like constructors, or a device name like machine0. Left out:
+        all of them (for a change: only if there is just one).
+
+In scripts:
+  machine 1 recipe Screws && machine 1 wait made 10 && machine 1 pause
+  machine watch | grep made
+
+Flags: --timeout SECONDS (wait gives up, exit 1)  --force (change the
+       recipe even if the machine holds items)  -q --quiet  -h --help]]
+
+local ACTIONS = {recipes = "recipes", recipe = "recipe", clock = "clock", speed = "clock", pause = "pause",
+                 standby = "pause", stop = "pause", start = "start", resume = "start", unpause = "start",
+                 run = "start", watch = "watch", wait = "wait"}
+
+local function nickOf(object)
+    local ok, nick = pcall(function()
+        return object.nick
+    end)
+    return ok and type(nick) == "string" and nick ~= "" and nick or nil
+end
+
+--- The machines, numbered: {m, number, nick, name, device}.
+local function list()
+    local found = {}
+    for i, m in ipairs(machines.list) do
+        local nick = nickOf(m.object)
+        insert(found, {m = m, number = i, nick = nick, name = nick or m.name, device = m.dev.name})
+    end
+    return found
+end
+
+local function pick(all, word)
+    local lower = word:lower()
+    if lower == "all" then
+        return all
+    end
+    local n = tonumber(word)
+    if n and all[n] and n == math.floor(n) then
+        return {all[n]}
+    end
+    local found = {}
+    for _, entry in ipairs(all) do
+        local kind = entry.m.name:lower()
+        if entry.device == lower or (entry.nick and entry.nick:lower() == lower) or kind == lower or
+            kind .. "s" == lower then
+            insert(found, entry)
+        end
+    end
+    return #found > 0 and found or nil
+end
+
+local function percent(x)
+    return ("%d%%"):format(math.floor((x or 0) * 100 + 0.5))
+end
+
+local function stateText(m)
+    local text = m.state or "?"
+    if m.state == "working" and type(m.progress) == "number" then
+        text = text .. " " .. percent(m.progress)
+    elseif m.detail then
+        text = text .. " (" .. m.detail .. ")"
+    end
+    return text
+end
+
+local function itemsText(items)
+    local parts = {}
+    for _, it in ipairs(items) do
+        insert(parts, it.count .. " " .. it.name)
+    end
+    return #parts > 0 and concat(parts, ", ") or "empty"
+end
+
+local function madeText(m, times)
+    local parts = {}
+    for _, p in ipairs(m.recipeInfo and m.recipeInfo.products or {}) do
+        insert(parts, p.count * times .. " " .. p.name)
+    end
+    return #parts > 0 and concat(parts, ", ") or (times .. " cycles")
+end
+
+local function show(entries, shell)
+    shell.print(("%-3s %-18s %-22s %-24s %-6s %s"):format("#", "NAME", "RECIPE", "STATE", "CLOCK", "DEVICE"))
+    for _, e in ipairs(entries) do
+        local m = e.m
+        shell.print(("%-3d %-18s %-22s %-24s %-6s %s"):format(e.number, e.name, m.recipeName or "-", stateText(m),
+            percent(read(m.object, "potential")), e.device))
+    end
+end
+
+local function details(e, shell)
+    local m, o = e.m, e.m.object
+    shell.print(("%s (machine %d, %s%s)"):format(e.name, e.number, e.device, e.nick and (", " .. m.name) or ""))
+    local r = m.recipeInfo
+    local cycle = read(o, "cycleTime")
+    shell.print("  recipe:        " .. (r and (r.name .. ": " .. machines.recipeText(r) ..
+        (type(cycle) == "number" and cycle > 0 and (", every %g s"):format(cycle) or "")) or "none"))
+    shell.print("  state:         " .. stateText(m))
+    shell.print("  made:          " .. (m.made > 0 and (m.made .. " times since boot (" .. madeText(m, m.made) .. ")") or
+        "nothing since boot"))
+    local lo, hi = read(o, "minPotential"), read(o, "maxPotential")
+    shell.print("  clock speed:   " .. percent(read(o, "potential")) ..
+        ((type(lo) == "number" and type(hi) == "number") and (" (" .. percent(lo) .. " to " .. percent(hi) ..
+            (hi <= 1 and "; power shards raise it" or "") .. ")") or ""))
+    local mw = read(o, "powerConsumProducing")
+    local has = machines.power(m)
+    shell.print("  power:         " .. (type(mw) == "number" and ("%g MW when working"):format(mw) or "?") ..
+        (has == false and ", none now" or ""))
+    local productivity = read(o, "productivity")
+    if type(productivity) == "number" then
+        shell.print("  productivity:  " .. percent(productivity) .. " (the game's average)")
+    end
+    shell.print("  input:         " .. itemsText((machines.slots(call(o, "getInputInv")))))
+    shell.print("  output:        " .. itemsText((machines.slots(call(o, "getOutputInv")))))
+end
+
+--- The recipes a machine can make, numbered as listed: {info...}.
+local function recipesOf(m)
+    local found = {}
+    for _, r in ipairs(call(m.object, "getRecipes") or {}) do
+        insert(found, machines.recipe(r))
+    end
+    return found
+end
+
+--- Reads the words and flags: {which, action, rest, quiet, force, timeout,
+--- help}, or nil and what is wrong.
+local function parseArgs(args, all)
+    local o, words = {}, {}
+    local i = 1
+    while i <= #args do
+        local a = args[i]
+        if a == "-h" or a == "--help" then
+            o.help = true
+        elseif a == "-q" or a == "--quiet" then
+            o.quiet = true
+        elseif a == "-f" or a == "--force" then
+            o.force = true
+        elseif a == "--timeout" or a == "-t" then
+            local v = tonumber(args[i + 1])
+            if not v or v < 0 then
+                return nil, a .. " needs a number of seconds"
+            end
+            o.timeout = v
+            i = i + 1
+        elseif a:sub(1, 1) == "-" and #a > 1 and not tonumber(a) then
+            return nil, "unknown option " .. a
+        else
+            insert(words, a)
+        end
+        i = i + 1
+    end
+    if words[1] and not ACTIONS[words[1]:lower()] then
+        o.which = pick(all, words[1])
+        if not o.which then
+            return nil, tonumber(words[1]) and ("there is no machine " .. words[1] .. " (" .. #all .. " found)") or
+                       ("'" .. words[1] .. "' isn't a machine or a word I know (try machine --help)")
+        end
+        table.remove(words, 1)
+    end
+    if words[1] then
+        o.action = ACTIONS[words[1]:lower()]
+        if not o.action then
+            return nil, "'" .. words[1] .. "' isn't something a machine can do (try machine --help)"
+        end
+        table.remove(words, 1)
+    end
+    o.rest = words
+    return o
+end
+
+--- Finds a recipe by a name, part of one, or a number: info, or nil and why.
+local function findRecipe(m, words)
+    local text = concat(words, " ")
+    if text == "" then
+        return nil, "recipe needs a name (machine " .. "N recipes lists them)"
+    end
+    local all = recipesOf(m)
+    local n = tonumber(text)
+    if n then
+        return all[n] or nil, not all[n] and ("there is no recipe " .. text .. " (" .. #all .. " in all)") or nil
+    end
+    local lower = text:lower()
+    local partial = {}
+    for _, r in ipairs(all) do
+        if r.name:lower() == lower then
+            return r
+        end
+        if r.name:lower():find(lower, 1, true) then
+            insert(partial, r)
+        end
+    end
+    if #partial == 1 then
+        return partial[1]
+    elseif #partial > 1 then
+        local names = {}
+        for i, r in ipairs(partial) do
+            if i > 6 then
+                insert(names, "...")
+                break
+            end
+            insert(names, r.name)
+        end
+        return nil, "'" .. text .. "' could be " .. concat(names, ", ") .. ": say which"
+    end
+    return nil, "a " .. m.name:lower() .. " has no recipe like '" .. text .. "' (machine N recipes lists them)"
+end
+
+--- Changes one machine; true and what it is now, or false and why.
+local function change(e, o)
+    local m = e.m
+    if o.action == "pause" or o.action == "start" then
+        local ok, why = pcall(function()
+            m.object.standby = o.action == "pause"
+        end)
+        if not ok then
+            return false, tostring(why)
+        end
+        machines:update(m)
+        return true, o.action == "pause" and "paused (standby)" or "running again"
+    elseif o.action == "clock" then
+        local n = tonumber(((o.rest[1] or ""):gsub("%%$", "")))
+        if not n then
+            return false, "clock needs a percent, like clock 50"
+        end
+        local lo, hi = read(m.object, "minPotential"), read(m.object, "maxPotential")
+        local p = n / 100
+        if type(lo) == "number" and type(hi) == "number" and (p < lo - 1e-6 or p > hi + 1e-6) then
+            return false, ("its clock speed goes from %s to %s%s"):format(percent(lo), percent(hi),
+                hi <= 1 and " (power shards raise it)" or "")
+        end
+        -- One number, always (a call with too few crashes the game).
+        local ok, why = pcall(function()
+            m.object:setPotential(p)
+        end)
+        if not ok then
+            return false, tostring(why)
+        end
+        return true, "clock speed " .. percent(read(m.object, "potential") or p)
+    elseif o.action == "recipe" then
+        local r, why = findRecipe(m, o.rest)
+        if not r then
+            return false, why
+        end
+        if r.name == m.recipeName then
+            return true, "already making " .. r.name
+        end
+        if not o.force then
+            local held = {}
+            for _, it in ipairs((machines.slots(call(m.object, "getInputInv")))) do
+                insert(held, it)
+            end
+            for _, it in ipairs((machines.slots(call(m.object, "getOutputInv")))) do
+                insert(held, it)
+            end
+            if #held > 0 then
+                return false, "it holds " .. itemsText(held) .. ", which a new recipe may lose (empty it, or add " ..
+                           "--force)"
+            end
+        end
+        local ok, err = machines:setRecipe(m, r.class)
+        if not ok then
+            return false, err
+        end
+        return true, "making " .. r.name .. " (" .. machines.recipeText(r) .. ")"
+    end
+    return false, "nothing to do"
+end
+
+return function(args, shell)
+    local all = list()
+    local o, err = parseArgs(args, all)
+    if not o then
+        shell.eprint("machine: " .. err)
+        return USAGE
+    end
+    if o.help then
+        shell.print(HELP)
+        return OK
+    end
+    if #all == 0 then
+        shell.eprint("machine: no recipe machines found (run a network cable from this computer's network to a " ..
+                         "Constructor or another machine)")
+        return FAIL
+    end
+    local entries = o.which or all
+
+    if not o.action then
+        if o.which and #entries == 1 then
+            details(entries[1], shell)
+        else
+            show(entries, shell)
+        end
+        return OK
+    end
+
+    if o.action == "recipes" then
+        local filter = concat(o.rest, " "):lower()
+        local shown = {}
+        for _, e in ipairs(entries) do
+            local name = e.m.name
+            if not shown[name] then
+                shown[name] = true
+                if #entries > 1 then
+                    shell.print(name .. ":")
+                end
+                for i, r in ipairs(recipesOf(e.m)) do
+                    if filter == "" or r.name:lower():find(filter, 1, true) then
+                        shell.print(("%3d  %-28s %s, %g s"):format(i, r.name, machines.recipeText(r), r.duration or 0))
+                    end
+                end
+            end
+        end
+        return OK
+    end
+
+    if o.action == "recipe" or o.action == "clock" or o.action == "pause" or o.action == "start" then
+        if not o.which and #all > 1 then
+            shell.eprint(("machine: which machine? There are %d: give a number, a nickname, a kind or all " ..
+                             "(see machine)"):format(#all))
+            return USAGE
+        end
+        local status = OK
+        for _, e in ipairs(entries) do
+            local ok, what = change(e, o)
+            if ok then
+                if not o.quiet then
+                    shell.print(e.name .. (#entries > 1 and (" (" .. e.device .. ")") or "") .. ": " .. what .. ".")
+                end
+            else
+                shell.eprint("machine: " .. e.name .. ": " .. tostring(what))
+                status = FAIL
+            end
+        end
+        return status
+    end
+
+    local deadline = o.timeout and computer.millis() + o.timeout * 1000
+    local function newEvents(after)
+        local found = {}
+        for _, e in ipairs(entries) do
+            for _, ev in ipairs(machines.eventsAfter(e.m, after)) do
+                insert(found, {ev = ev, entry = e})
+            end
+        end
+        table.sort(found, function(a, b)
+            return a.ev.seq < b.ev.seq
+        end)
+        return found
+    end
+    local function describe(n)
+        local ev, e = n.ev, n.entry
+        local who = e.name .. (#all > 1 and (" " .. e.number) or "")
+        if ev.what == "made" then
+            local parts = {}
+            for _, p in ipairs(ev.products or {}) do
+                insert(parts, p.count .. " " .. p.name)
+            end
+            return who .. ": made " .. (#parts > 0 and concat(parts, ", ") or "something")
+        elseif ev.what == "recipe" then
+            return who .. ": recipe " .. tostring(ev.value)
+        end
+        return who .. ": " .. tostring(ev.value) .. (ev.detail and (" (" .. ev.detail .. ")") or "")
+    end
+
+    if o.action == "watch" then
+        if o.rest[1] then
+            shell.eprint("machine: watch takes no more words")
+            return USAGE
+        end
+        if not o.quiet then
+            shell.print("Watching " .. (#entries == 1 and entries[1].name or (#entries .. " machines")) ..
+                            ". Ctrl+C stops.")
+        end
+        local seen = machines.seq()
+        while true do
+            if not shell.tick() then
+                return INTERRUPTED
+            end
+            if deadline and computer.millis() >= deadline then
+                return OK
+            end
+            if machines.seq() > seen then
+                for _, n in ipairs(newEvents(seen)) do
+                    if not n.ev.quiet then
+                        shell.print(("[%8.1f] %s"):format(n.ev.at / 1000, describe(n)))
+                    end
+                end
+                seen = machines.seq()
+            end
+        end
+    end
+
+    -- wait: made [N], working, stopped, paused, output N.
+    local want = (o.rest[1] or "made"):lower()
+    local WANTS = {made = "made", make = "made", cycle = "made", cycles = "made", working = "working",
+                   work = "working", running = "working", started = "working", stopped = "stopped",
+                   stop = "stopped", idle = "stopped", paused = "paused", output = "output"}
+    want = WANTS[want]
+    local count = tonumber(o.rest[2])
+    if not want or (want == "output" and not count) or (o.rest[2] and not count) then
+        shell.eprint("machine: wait for what? (wait made [N], wait working, wait stopped, wait paused, wait output N)")
+        return USAGE
+    end
+    count = count or 1
+    local seen = machines.seq()
+    local made = 0
+    local lastLook = 0
+    while true do
+        if want == "made" then
+            for _, n in ipairs(newEvents(seen)) do
+                if n.ev.what == "made" then
+                    made = made + 1
+                    if made >= count then
+                        if not o.quiet then
+                            shell.print(describe(n))
+                        end
+                        return OK
+                    end
+                end
+            end
+            seen = machines.seq()
+        elseif computer.millis() - lastLook >= 500 then
+            lastLook = computer.millis()
+            for _, e in ipairs(entries) do
+                local m = e.m
+                local done
+                if want == "working" then
+                    done = m.state == "working"
+                elseif want == "stopped" then
+                    done = m.state ~= "working" and m.state ~= "starting"
+                elseif want == "paused" then
+                    done = m.state == "paused"
+                else
+                    local total = 0
+                    for _, it in ipairs((machines.slots(call(m.object, "getOutputInv")))) do
+                        total = total + it.count
+                    end
+                    done = total >= count
+                end
+                if done then
+                    if not o.quiet then
+                        if want == "output" then
+                            shell.print(e.name .. ": " .. itemsText((machines.slots(call(m.object, "getOutputInv")))) ..
+                                            " in its output")
+                        else
+                            shell.print(e.name .. ": " .. stateText(m))
+                        end
+                    end
+                    return OK
+                end
+            end
+        end
+        if not shell.tick() then
+            return INTERRUPTED
+        end
+        if deadline and computer.millis() >= deadline then
+            return FAIL
+        end
+    end
+end
