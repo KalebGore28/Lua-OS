@@ -33,6 +33,13 @@
 -- /root/probe-stall.lua: it sat with 1 or 2 Iron Ore, enough to run, until
 -- then), so a stopped machine that has its input is still waiting for it.
 --
+-- And with a Packager (2026-12-18): fluids sit in the inventories like
+-- items, in litres (1000 = 1 m³; a slot holds 50000), with form 2 (liquid)
+-- or 3 (gas) on the item type; recipes count them the same way ("Water x
+-- 2000" is 2 m³). 24 recipes, 2 input and 3 output slots, 10 MW, 2 pipe
+-- connections (PipeConnection: isConnected, fluidBoxContent in m³,
+-- fluidBoxFlowThrough in m³/s; there is no getFluidType()).
+--
 -- self.list: {dev, object, name (Constructor, ...), state (see STATES),
 --   made (cycles since boot), progress, events = {{seq, at, what, ...}}}.
 local objects = require("objects")
@@ -113,7 +120,27 @@ function machines.item(s)
     if itype == nil or not count or count <= 0 then
         return nil
     end
-    return {name = tostring(read(itype, "name") or "?"), count = count, max = read(itype, "max")}
+    return {name = tostring(read(itype, "name") or "?"), count = count, max = read(itype, "max"),
+            form = read(itype, "form")}
+end
+
+--- Is it a fluid (a liquid or a gas)? Those are counted in litres.
+function machines.isFluid(it)
+    return it.form == 2 or it.form == 3
+end
+
+--- How much, as people count it: m³ for a fluid, a number for an item.
+function machines.amount(it, times)
+    local n = it.count * (times or 1)
+    return machines.isFluid(it) and n / 1000 or n
+end
+
+--- "2 Iron Plate", or "2 m³ Water".
+function machines.amountText(it, times)
+    if machines.isFluid(it) then
+        return ("%g m³ %s"):format(machines.amount(it, times), it.name)
+    end
+    return ("%d %s"):format(machines.amount(it, times), it.name)
 end
 
 --- A recipe as {name, duration, ingredients = {items}, products = {items}},
@@ -138,7 +165,7 @@ function machines.recipeText(info)
     local function list(items)
         local parts = {}
         for _, it in ipairs(items) do
-            insert(parts, it.count .. " " .. it.name)
+            insert(parts, machines.amountText(it))
         end
         return #parts > 0 and table.concat(parts, " + ") or "nothing"
     end
@@ -195,7 +222,10 @@ function machines.seq()
 end
 
 --- Why a stopped machine isn't working: "waiting for input" (with what
---- it lacks), "output full", or "idle".
+--- it lacks), "output full", "no power", or "idle". Input and output come
+--- first: with the game's no-power cheat on, a machine with no power cable
+--- works anyway and hasPower stays false (seen on a Packager), so power is
+--- only the reason when nothing else is.
 local function whyIdle(m, recipe)
     local input = call(m.object, "getInputInv")
     local have = {}
@@ -223,6 +253,9 @@ local function whyIdle(m, recipe)
         if h and h.max and h.count + p.count > h.max then
             return "output full", p.name
         end
+    end
+    if machines.power(m) == false then
+        return "no power", nil
     end
     -- The game said it stopped (3) though it has its input now: it ran short
     -- and the game hasn't looked at it again yet (it does every 5 s).
@@ -278,12 +311,7 @@ function machines.update(self, m)
         -- the game takes a moment to run it again.
         state = "starting"
     else
-        local has = machines.power(m)
-        if has == false then
-            state = "no power"
-        else
-            state, detail = whyIdle(m, m.recipeInfo)
-        end
+        state, detail = whyIdle(m, m.recipeInfo)
     end
     -- Working, paused, no recipe and starting are reported at once, and so
     -- is whatever follows paused, no recipe or starting. Otherwise a stall

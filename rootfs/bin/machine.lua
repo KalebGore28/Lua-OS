@@ -32,7 +32,7 @@ Foundry, ...), sets them, and waits for or follows what they make.
   machine 1 wait made          until it finishes a cycle (made 5: five)
   machine 1 wait stopped       until it stops (no input, output full,
                                paused, no power); wait working: until it runs
-  machine 1 wait output 50     until its output holds 50 items
+  machine 1 wait output 50     until its output holds 50 items (or m³)
 
 WHICH   a nickname (set it in the game), a number from the list, all, a
         kind like constructors, or a device name like machine0. Left out:
@@ -103,7 +103,7 @@ end
 local function itemsText(items)
     local parts = {}
     for _, it in ipairs(items) do
-        insert(parts, it.count .. " " .. it.name)
+        insert(parts, machines.amountText(it))
     end
     return #parts > 0 and concat(parts, ", ") or "empty"
 end
@@ -111,7 +111,7 @@ end
 local function madeText(m, times)
     local parts = {}
     for _, p in ipairs(m.recipeInfo and m.recipeInfo.products or {}) do
-        insert(parts, p.count * times .. " " .. p.name)
+        insert(parts, machines.amountText(p, times))
     end
     return #parts > 0 and concat(parts, ", ") or (times .. " cycles")
 end
@@ -149,6 +149,66 @@ local function details(e, shell)
     end
     shell.print("  input:         " .. itemsText((machines.slots(call(o, "getInputInv")))))
     shell.print("  output:        " .. itemsText((machines.slots(call(o, "getOutputInv")))))
+    -- Pipes, on the machines that take or make fluids.
+    local pipes = call(o, "getPipeConnectors")
+    if type(pipes) == "table" and #pipes > 0 then
+        local parts = {}
+        for i, pc in ipairs(pipes) do
+            if read(pc, "isConnected") then
+                local content, flow = read(pc, "fluidBoxContent"), read(pc, "fluidBoxFlowThrough")
+                insert(parts, ("%d: %s m³%s"):format(i, type(content) == "number" and ("%.1f"):format(content) or "?",
+                    type(flow) == "number" and flow > 0 and (", %.2f m³/s"):format(flow) or ""))
+            else
+                insert(parts, i .. ": not connected")
+            end
+        end
+        shell.print("  pipes:         " .. concat(parts, "; "))
+    end
+end
+
+-- Text width on the screen ("m³" is one character, two bytes).
+local function width(text)
+    return utf8 and utf8.len(text) or #text
+end
+
+--- Splits "a + b + c" into lines no wider than `room`, each continuation
+--- starting with "+ ", so a long recipe stays readable.
+local function wrapPlus(text, room)
+    local lines, line = {}, nil
+    for part in (text .. " + "):gmatch("(.-) %+ ") do
+        local add = line and (line .. " + " .. part) or part
+        if line and width(add) > room then
+            lines[#lines + 1] = line .. " +"
+            line = part
+        else
+            line = add
+        end
+    end
+    lines[#lines + 1] = line or text
+    return lines
+end
+
+--- One recipe in two lines: number, name and time, then what it takes and
+--- makes, indented. When that is too wide for the screen, what it makes
+--- goes on a line of its own, and a long list wraps at its "+".
+local function printRecipe(shell, n, r)
+    shell.print(("%3d  %s, %g s"):format(n, r.name, r.duration or 0))
+    local indent = "       "
+    local room = math.max(20, (tonumber(shell.width) or 80) - #indent)
+    local text = machines.recipeText(r)
+    if width(text) <= room then
+        shell.print(indent .. text)
+        return
+    end
+    local takes, makes = text:match("^(.-) %-> (.*)$")
+    for _, line in ipairs(wrapPlus(takes or text, room)) do
+        shell.print(indent .. line)
+    end
+    if makes then
+        for i, line in ipairs(wrapPlus(makes, room - 3)) do
+            shell.print(indent .. (i == 1 and "-> " or "   ") .. line)
+        end
+    end
 end
 
 --- The recipes a machine can make, numbered as listed: {info...}.
@@ -343,7 +403,7 @@ return function(args, shell)
                 end
                 for i, r in ipairs(recipesOf(e.m)) do
                     if filter == "" or r.name:lower():find(filter, 1, true) then
-                        shell.print(("%3d  %-28s %s, %g s"):format(i, r.name, machines.recipeText(r), r.duration or 0))
+                        printRecipe(shell, i, r)
                     end
                 end
             end
@@ -391,7 +451,7 @@ return function(args, shell)
         if ev.what == "made" then
             local parts = {}
             for _, p in ipairs(ev.products or {}) do
-                insert(parts, p.count .. " " .. p.name)
+                insert(parts, machines.amountText(p))
             end
             return who .. ": made " .. (#parts > 0 and concat(parts, ", ") or "something")
         elseif ev.what == "recipe" then
@@ -470,8 +530,9 @@ return function(args, shell)
                     done = m.state == "paused"
                 else
                     local total = 0
+                    -- Items, or m³ of a fluid.
                     for _, it in ipairs((machines.slots(call(m.object, "getOutputInv")))) do
-                        total = total + it.count
+                        total = total + machines.amount(it)
                     end
                     done = total >= count
                 end
