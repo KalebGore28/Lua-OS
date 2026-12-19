@@ -1,8 +1,9 @@
 -- bin/power.lua
 -- power [WHICH] [WHAT]   shows the game's power circuits: what is made and
--- used, the capacity, the most the machines could draw, batteries, switches
--- and the fuse; resets a blown fuse; turns power switches on and off; and
--- waits for or follows changes.
+-- used, the capacity, the most the machines could draw, batteries, switches,
+-- generators and the fuse; resets a blown fuse; turns power switches on and
+-- off; sets generators' clock speed and pauses them; and waits for or
+-- follows changes.
 --
 -- A tool for the game's buildings, so it reads like plain words (the same
 -- pattern as machine and panel), while behaving like any other command:
@@ -11,6 +12,7 @@
 --   power 1 wait fuse && power 1 reset
 --   power watch | while read line; do ...; done
 local circuits = require("circuits")
+local files = require("files")
 
 local insert, concat = table.insert, table.concat
 local OK, FAIL, USAGE, INTERRUPTED = 0, 1, 2, 130
@@ -41,9 +43,22 @@ pole connected by network cable, or a recipe machine.
   power switch 1 priority 3    put a priority switch in priority group 3
   power switch 1 wait off      until it turns off (wait on: until it is on)
 
+  power generators             every generator: what it makes now and at
+                               most, its fuel and how long it lasts
+  power generator 1            one in detail
+  power generator 1 clock 50   clock speed in percent (power shards raise
+                               the most it takes)
+  power generator 1 pause      standby; start runs it again (when what is left
+                               can't cover what the circuit uses, it asks
+                               first: -y doesn't)
+  power generator 1 wait stopped   until it stops making power (out of
+                               fuel, no water, paused); wait working
+
 WHICH is a circuit's number, or all. With one circuit it can be left out.
 A switch is its number in power switches, its name (sw0), or the name you
-gave it in the game. With one switch it can be left out.
+gave it in the game. With one switch it can be left out. A generator is
+its number in power generators, its name (gen0), its nickname, or a kind
+like coal or biomass; with one it can be left out.
 
 In scripts:
   power 1 wait fuse && power 1 reset
@@ -51,10 +66,12 @@ In scripts:
   power switch pumps wait off && echo "the pumps lost power"
 
 Flags: --timeout SECONDS (wait gives up, exit 1)  -i --interval SECONDS
-       (watch)  -q --quiet  -h --help]]
+       (watch)  -y --yes (don't ask before a change that may blow the fuse)
+       -q --quiet  -h --help]]
 
 local ACTIONS = {reset = "reset", watch = "watch", wait = "wait", batteries = "batteries", battery = "batteries",
-                 switches = "switches", switch = "switch", sw = "switch"}
+                 switches = "switches", switch = "switch", sw = "switch", generators = "generators",
+                 generator = "generator", gen = "generator"}
 
 local function percent(x)
     if type(x) ~= "number" or x ~= x then
@@ -117,6 +134,60 @@ local function switchText(sw)
         circuits.sidesText(sw))
 end
 
+-- "50 m³" from litres.
+local function cubic(litres)
+    return (("%.1f"):format(litres / 1000):gsub("%.0$", "")) .. " m³"
+end
+
+-- "100 Coal", "12 m³ Fuel".
+local function stackText(it)
+    if it.form == 2 or it.form == 3 then
+        return cubic(it.count) .. " " .. it.name
+    end
+    return ("%d %s"):format(it.count, it.name)
+end
+
+local function fuelText(g)
+    local parts = {}
+    for _, it in ipairs(g.fuel or {}) do
+        insert(parts, stackText(it))
+    end
+    if g.water then
+        insert(parts, cubic(g.water) .. " Water")
+    end
+    return #parts > 0 and concat(parts, " + ") or "no fuel"
+end
+
+local function nickOf(object)
+    local ok, nick = pcall(function()
+        return object.nick
+    end)
+    return ok and type(nick) == "string" and nick ~= "" and nick or nil
+end
+
+-- 'gen0 "Main" (Coal Generator)'.
+local function generatorName(g)
+    local nick = nickOf(g.dev.object)
+    return g.dev.name .. (nick and (' "' .. nick .. '"') or "") .. " (" .. g.name .. ")"
+end
+
+-- One generator, in two lines (one is too wide for the screen):
+--   'gen0 (Coal Generator): working, 188 MW of 188 MW, clock 250%'
+--   '100 Coal + 50 m³ Water, lasts 3 min'
+local function generatorLines(g)
+    local most = g.state == "working" and (" of " .. mw(g.most)) or
+                     (g.state == "standing by" and g.most and g.most > 0 and (", " .. mw(g.most) .. " ready")) or ""
+    return ("%s: %s%s%s, clock %s"):format(generatorName(g), g.state or "?",
+        g.state == "working" and (", " .. mw(g.made)) or "", most, percent(circuits.read(g.dev.object, "potential"))),
+           fuelText(g) .. (g.lasts and (", lasts " .. (duration(g.lasts) or "?")) or "")
+end
+
+-- Both lines as one, for watch and wait (a line each event).
+local function generatorText(g)
+    local first, second = generatorLines(g)
+    return first .. "; " .. second
+end
+
 --- One line about a circuit, for the list and for watch.
 local function summary(c)
     return ("circuit %d: %s used of %s (%s), made %s, fuse %s%s"):format(c.number, mw(c.used), mw(c.capacity),
@@ -165,6 +236,13 @@ local function details(c, shell)
         insert(names, p.name .. " (" .. circuits.poleName(p) .. ")")
     end
     shell.print("  poles:         " .. (#names > 0 and concat(names, ", ") or "none on this network"))
+    if #c.generators > 0 then
+        local gens = {}
+        for _, g in ipairs(c.generators) do
+            insert(gens, ("%s %s"):format(g.dev.name, g.state == "working" and mw(g.made) or (g.state or "?")))
+        end
+        shell.print("  generators:    " .. concat(gens, ", "))
+    end
     if #c.switches > 0 then
         local sws = {}
         for _, sw in ipairs(c.switches) do
@@ -196,6 +274,8 @@ local function parseArgs(args, list)
             o.help = true
         elseif a == "-q" or a == "--quiet" then
             o.quiet = true
+        elseif a == "-y" or a == "--yes" then
+            o.yes = true
         elseif a == "--timeout" or a == "-t" or a == "-i" or a == "--interval" then
             local v = tonumber(args[i + 1])
             if not v or v <= 0 then
@@ -233,6 +313,9 @@ local function parseArgs(args, list)
         o.action = ACTIONS[words[1]:lower()]
         if o.action == "switch" and o.which then
             return nil, "a switch isn't on one circuit (try power switch 1 on, or power 1 switches)"
+        end
+        if o.action == "generator" and o.which then
+            return nil, "give the generator after the word (try power generator 1, or power 1 generators)"
         end
         if not o.action then
             return nil, "'" .. words[1] .. "' isn't something power can do (try power --help)"
@@ -379,6 +462,185 @@ local function switchCommand(o, shell)
     return USAGE
 end
 
+local GEN_ACTIONS = {clock = "clock", speed = "clock", pause = "pause", standby = "pause", stop = "pause",
+                     start = "start", resume = "start", run = "start", wait = "wait"}
+
+-- The generator a word names: its number in power generators, its device
+-- name, its nickname, or a kind ("coal", "biomass").
+local function findGenerator(word, list)
+    local w = word:lower()
+    local n = tonumber(w)
+    if n then
+        return list[math.floor(n)] and {list[math.floor(n)]} or nil
+    end
+    local found = {}
+    for _, g in ipairs(list) do
+        local nick = nickOf(g.dev.object)
+        local name = g.name:lower()
+        if g.dev.name:lower() == w or (nick and nick:lower() == w) or name == w or name:find(w, 1, true) == 1 or
+            name .. "s" == w then
+            insert(found, g)
+        end
+    end
+    return #found > 0 and found or nil
+end
+
+local function generatorDetails(g, shell)
+    local o = g.dev.object
+    shell.print(generatorName(g) .. (g.circuit and (", on circuit " .. g.circuit) or ""))
+    shell.print("  state:         " .. (g.state or "?"))
+    shell.print("  making:        " .. mw(g.made) .. " now, " .. mw(g.most) .. " at most at this clock speed")
+    local fuel = {}
+    for _, it in ipairs(g.fuel or {}) do
+        insert(fuel, stackText(it))
+    end
+    shell.print("  fuel:          " .. (#fuel > 0 and concat(fuel, " + ") or "none") ..
+                    (g.lasts and (", lasts " .. (duration(g.lasts) or "?") .. " at this rate (more if it is fed)") or ""))
+    if g.water then
+        shell.print("  water:         " .. cubic(g.water))
+    end
+    local lo, hi = circuits.read(o, "minPotential"), circuits.read(o, "maxPotential")
+    shell.print("  clock speed:   " .. percent(circuits.read(o, "potential")) ..
+                    ((type(lo) == "number" and type(hi) == "number") and (" (" .. percent(lo) .. " to " .. percent(hi) ..
+                        (hi <= 1 and "; power shards raise it" or "") .. ")") or ""))
+end
+
+-- power generator [WHICH] [clock N|pause|start|wait working|stopped]
+local function generatorCommand(o, shell)
+    local list, words = circuits.generators, o.rest
+    if #list == 0 then
+        shell.eprint("power: no generators found (run a network cable from this computer's network to a generator)")
+        return FAIL
+    end
+    local chosen
+    if words[1] and not GEN_ACTIONS[words[1]:lower()] then
+        chosen = findGenerator(words[1], list)
+        if not chosen then
+            shell.eprint(("power: there is no generator '%s' (%d found: see power generators)"):format(words[1],
+                #list))
+            return USAGE
+        end
+        table.remove(words, 1)
+    elseif #list == 1 then
+        chosen = {list[1]}
+    elseif words[1] then
+        shell.eprint(("power: which generator? There are %d: give a number, a name or a kind like coal " ..
+                         "(see power generators)"):format(#list))
+        return USAGE
+    else
+        chosen = list
+    end
+    local what = words[1] and GEN_ACTIONS[words[1]:lower()]
+    if words[1] and not what then
+        shell.eprint("power: '" .. words[1] .. "' isn't something a generator can do (clock N, pause, start, " ..
+                         "wait working, wait stopped)")
+        return USAGE
+    end
+    if not what then
+        if #chosen == 1 then
+            generatorDetails(chosen[1], shell)
+        else
+            for _, g in ipairs(chosen) do
+                local first, second = generatorLines(g)
+                shell.print(first)
+                shell.print("    " .. second)
+            end
+        end
+        return OK
+    end
+    if what == "wait" then
+        local want = words[2] and words[2]:lower()
+        if want ~= "working" and want ~= "stopped" then
+            shell.eprint("power: wait for what? (power generator 1 wait working, or wait stopped)")
+            return USAGE
+        end
+        local deadline = o.timeout and (computer.millis() + o.timeout * 1000) or nil
+        local lastLook = 0
+        while true do
+            if computer.millis() - lastLook >= 500 then
+                lastLook = computer.millis()
+                circuits:refresh(true)
+                for _, g in ipairs(chosen) do
+                    if (g.state == "working") == (want == "working") and g.state ~= nil then
+                        if not o.quiet then
+                            shell.print(generatorText(g))
+                        end
+                        return OK
+                    end
+                end
+            end
+            if not shell.tick() then
+                return INTERRUPTED
+            end
+            if deadline and computer.millis() >= deadline then
+                return FAIL
+            end
+        end
+    end
+    local status = OK
+    for _, g in ipairs(chosen) do
+        local ok, why, done
+        -- What its circuit uses and has before the change, to warn when what
+        -- is left can't cover it (the fuse blows).
+        local c
+        for _, entry in ipairs(circuits.list) do
+            if entry.number == g.circuit then
+                c = entry
+            end
+        end
+        local before = {most = g.most, potential = circuits.read(g.dev.object, "potential"),
+                        used = c and c.used, capacity = c and c.capacity}
+        -- What the most it makes will be: 0 when paused; it follows the
+        -- clock speed.
+        local after, n
+        if what == "clock" then
+            n = tonumber(((words[2] or ""):gsub("%%$", "")))
+            if not n then
+                shell.eprint("power: clock needs a percent, like power generator 1 clock 50")
+                return USAGE
+            end
+            if type(before.most) == "number" and type(before.potential) == "number" and before.potential > 0 then
+                after = before.most / before.potential * n / 100
+            end
+        elseif what == "pause" then
+            after = 0
+        end
+        -- Asked before the change, while the fuse still holds. With no one
+        -- to answer (a script), the answer is no; -y says yes.
+        local go = true
+        if after and type(before.most) == "number" and type(before.used) == "number" and
+            type(before.capacity) == "number" then
+            local left = before.capacity - before.most + after
+            if after < before.most and before.used > left + 0.5 then
+                shell.eprint(("power: warning: circuit %d uses %s and will have %s without what %s gives up, so " ..
+                                 "the fuse may blow"):format(g.circuit, mw(before.used), mw(left), g.dev.name))
+                if not o.yes then
+                    go = files.ask(shell, what == "pause" and ("Pause %s anyway? [y/N]"):format(g.dev.name) or
+                        ("Set %s to %s anyway? [y/N]"):format(g.dev.name, percent(n / 100)))
+                end
+            end
+        end
+        if not go then
+            ok, why = false, "left as it was"
+        elseif what == "clock" then
+            ok, why = circuits:setGeneratorClock(g, n / 100)
+            done = "clock speed " .. percent(circuits.read(g.dev.object, "potential"))
+        else
+            ok, why = circuits:setGeneratorStandby(g, what == "pause")
+            done = what == "pause" and "paused (standby)" or "running again"
+        end
+        if ok then
+            if not o.quiet then
+                shell.print(generatorName(g) .. ": " .. done .. ".")
+            end
+        else
+            shell.eprint("power: " .. generatorName(g) .. ": " .. tostring(why))
+            status = FAIL
+        end
+    end
+    return status
+end
+
 -- What `wait` waits for: a test of a circuit, and what to print when it holds.
 local function waitTest(rest)
     local w = {}
@@ -431,6 +693,32 @@ return function(args, shell)
     end
     if o.action == "switch" then
         return switchCommand(o, shell)
+    end
+    if o.action == "generator" then
+        return generatorCommand(o, shell)
+    end
+    if o.action == "generators" then
+        local any = false
+        for i, g in ipairs(circuits.generators) do
+            local inScope = not o.which
+            for _, c in ipairs(o.which or {}) do
+                inScope = inScope or g.circuit == c.number
+            end
+            if inScope then
+                any = true
+                local first, second = generatorLines(g)
+                shell.print(("%-2d %s%s"):format(i, first, (#list > 1 and g.circuit) and (", circuit " .. g.circuit) or
+                    ""))
+                shell.print("   " .. second)
+            end
+        end
+        if not any then
+            shell.eprint(#circuits.generators == 0 and
+                             "power: no generators found (run a network cable from this computer's network to a " ..
+                             "generator)" or "power: no generators on that circuit")
+            return FAIL
+        end
+        return OK
     end
     if o.action == "switches" and not o.which then
         if #circuits.switches == 0 then
@@ -564,6 +852,8 @@ return function(args, shell)
                         text = cellText(ev.battery)
                     elseif ev.what == "switch" or ev.what == "priority" then
                         text = switchText(ev.switch)
+                    elseif ev.what == "generator" then
+                        text = generatorText(ev.generator)
                     elseif ev.what == "found" then
                         text = "found " .. summary(c)
                     else

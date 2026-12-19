@@ -37,13 +37,30 @@
 -- CircuitSwitchPriority a writable priority; no signals, so changes are
 -- seen by looking.
 --
+-- And with a Coal Generator and a Biomass Burner (2026-12-19,
+-- /root/probe-generator.lua): FicsIt-Networks 1.3.0 has no generator class;
+-- they are Factory (Build_GeneratorCoal_C, Build_GeneratorBiomass_Automated_C),
+-- found by lib/modules/power/generator.lua. progress and cycleTime stay 0.
+-- Their PowerInfo has dynProduction (MW made now) and maxDynProduction (the
+-- most it can make now: it follows the clock speed, 187.5 MW for coal at
+-- 250% and 37.5 at 50%, and is 0 on standby); baseProduction 0, hasPower
+-- false. getInventories(): the fuel (a coal generator's has Coal and Water,
+-- in litres) and the power shard slots. A coal generator burned its fuel at
+-- full output; a biomass burner holding fuel made 0 MW while the circuit
+-- had plenty (it burns only what is wanted), so that is "standing by".
+-- With the other power taken away it made what the circuit lacked (60.75 MW
+-- of its 75, the coal generator making 187.5 of 248 used) and its fuel
+-- went down. While the fuse is blown both read 0 now and 0 at most.
+--
 -- self.list: {number, key, object, made, used, capacity, max, fuse (true =
 --   blown), batteries = {store, capacity, fraction, input, full, empty} or
 --   nil, poles = {dev...}, machines = {{m, draw}...}, cells = {battery...},
---   switches = {switch...}}
+--   switches = {switch...}, generators = {generator...}}
 -- self.batteries: {dev, store, capacity, fraction, status, full, empty}
 -- self.switches: {dev, on, priority (priority switches), tag, sides = {circuit
 --   number or false, ...}}
+-- self.generators: {dev, name, made (MW now), most (MW it can make now),
+--   fuel = {items}, water (litres or nil), state, circuit (number)}
 local objects = require("objects")
 local log = require("log")
 
@@ -55,6 +72,7 @@ local circuits = {
     poles = {}, -- pole devices (from the driver)
     batteries = {}, -- batteries (from the driver): {dev, store, ...}
     switches = {}, -- power switches (from the driver): {dev, on, ...}
+    generators = {}, -- generators (from the driver): {dev, made, most, ...}
     list = {},
     events = {}
 }
@@ -222,7 +240,7 @@ function circuits.refresh(self, force)
         if not c then
             c = findEntry(self.list, circuit, key) or {key = key, object = circuit, new = true}
             c.object, c.key = circuit, key
-            c.poles, c.machines, c.cells, c.switches = {}, {}, {}, {}
+            c.poles, c.machines, c.cells, c.switches, c.generators = {}, {}, {}, {}, {}
             insert(found, c)
         end
         return c
@@ -240,6 +258,8 @@ function circuits.refresh(self, force)
             insert(c.poles, owner)
         elseif kind == "battery" then
             insert(c.cells, owner)
+        elseif kind == "generator" then
+            insert(c.generators, owner)
         else
             insert(c.machines, {m = owner, draw = info and read(info, "targetConsumption") or nil})
         end
@@ -250,6 +270,10 @@ function circuits.refresh(self, force)
     for _, b in ipairs(self.batteries) do
         circuits.readBattery(b)
         visit(b.dev.object, "battery", b)
+    end
+    for _, g in ipairs(self.generators) do
+        circuits.readGenerator(g)
+        visit(g.dev.object, "generator", g)
     end
     local okM, machines = pcall(require, "machines")
     if okM then
@@ -316,6 +340,9 @@ function circuits.refresh(self, force)
         c.number = i
         for _, cell in ipairs(c.cells) do
             cell.circuit = i
+        end
+        for _, g in ipairs(c.generators) do
+            g.circuit = i
         end
         if c.new then
             c.new = nil
@@ -454,6 +481,182 @@ function circuits.removeBattery(self, dev)
 end
 
 circuits.buildingName = circuits.poleName
+
+-- Generator names, from the type.
+local GENERATORS = {
+    Build_GeneratorBiomass_Automated_C = "Biomass Burner", Build_GeneratorBiomass_C = "Biomass Burner",
+    Build_GeneratorIntegratedBiomass_C = "Biomass Burner (HUB)", Build_GeneratorCoal_C = "Coal Generator",
+    Build_GeneratorFuel_C = "Fuel Generator", Build_GeneratorNuclear_C = "Nuclear Power Plant",
+    Build_GeneratorGeoThermal_C = "Geothermal Generator"
+}
+-- The ones that need water as well as fuel; and the one that needs neither.
+local NEEDS_WATER = {Build_GeneratorCoal_C = true, Build_GeneratorNuclear_C = true}
+local NO_FUEL = {Build_GeneratorGeoThermal_C = true}
+
+--- "Coal Generator", or the type tidied up.
+function circuits.generatorName(dev)
+    return GENERATORS[dev.type or ""] or circuits.poleName(dev)
+end
+
+-- An inventory's items: {name, count, max, form, energy}, empty slots left
+-- out.
+local function stacks(inv)
+    local found = {}
+    local size = tonumber(read(inv, "size")) or 0
+    for i = 0, size - 1 do
+        local s = call(inv, "getStack", i)
+        local item = s ~= nil and read(s, "item") or nil
+        local itype = item ~= nil and read(item, "type") or nil
+        local count = s ~= nil and read(s, "count") or 0
+        if itype ~= nil and type(count) == "number" and count > 0 then
+            insert(found, {name = tostring(read(itype, "name") or "?"), count = count, max = read(itype, "max"),
+                           form = read(itype, "form"), energy = read(itype, "energy")})
+        end
+    end
+    return found
+end
+
+-- How long a change this computer asked for still counts as its own.
+local GENERATOR_OWN_MS = 5000
+
+--- Reads one generator: what it makes now and at most, its fuel and water,
+--- and its state (working, standing by, paused, out of fuel, no water),
+--- logged once it holds for STEADY_MS.
+function circuits.readGenerator(g)
+    local o = g.dev.object
+    if not objects.valid(o) then
+        return
+    end
+    local conns = call(o, "getPowerConnectors")
+    local pc = type(conns) == "table" and conns[1] or nil
+    local info = pc ~= nil and call(pc, "getPower") or nil
+    g.made = info ~= nil and circuits.number(read(info, "dynProduction")) or nil
+    g.most = info ~= nil and circuits.number(read(info, "maxDynProduction")) or nil
+    g.standby = read(o, "standby") == true
+    local circuit = pc ~= nil and call(pc, "getCircuit") or nil
+    g.fuse = circuit ~= nil and read(circuit, "isFuesed") == true
+    -- The fuel inventory is the one that doesn't hold power shards.
+    local shards = read(o, "potentialInventory")
+    g.fuel, g.water = {}, nil
+    for _, inv in ipairs(call(o, "getInventories") or {}) do
+        if not (shards ~= nil and objects.same(inv, shards)) then
+            for _, it in ipairs(stacks(inv)) do
+                if it.name == "Water" then
+                    g.water = (g.water or 0) + it.count
+                else
+                    insert(g.fuel, it)
+                end
+            end
+        end
+    end
+    -- How long the fuel in it lasts at what it makes now (energy is in MJ an
+    -- item, or a litre of a fluid; MW is MJ a second).
+    local energy = 0
+    for _, it in ipairs(g.fuel) do
+        if type(it.energy) == "number" then
+            energy = energy + it.energy * it.count
+        end
+    end
+    g.lasts = g.made and g.made > 0.01 and energy > 0 and energy / g.made or nil
+    local t = g.dev.type or ""
+    local state
+    if g.standby then
+        state = "paused"
+    elseif g.fuse then
+        state = "fuse blown"
+    elseif g.made and g.made > 0.01 then
+        state = "working"
+    elseif #g.fuel == 0 and not NO_FUEL[t] then
+        state = "out of fuel"
+    elseif NEEDS_WATER[t] and not g.water then
+        state = "no water"
+    else
+        -- It has what it needs but nothing is wanted of it (a biomass
+        -- burner saves its fuel then).
+        state = "standing by"
+    end
+    local now = computer.millis()
+    if state ~= g.state then
+        if g.pending ~= state then
+            g.pending, g.pendingAt = state, now
+        end
+        if g.state == nil or now - g.pendingAt >= circuits.STEADY_MS then
+            local first = g.state == nil
+            g.state, g.pending = state, nil
+            if not first then
+                local log_ = (state == "out of fuel" or state == "no water") and log.warn or log.info
+                -- A change this computer asked for in the last OWN_MS + STEADY_MS.
+                local ours = g.changedAt and now - g.changedAt < GENERATOR_OWN_MS + circuits.STEADY_MS
+                log_("power", g.dev.name, " (", g.name, "): ", state,
+                    ours and (state == "paused" or state == "working" or state == "standing by") and
+                        " (by this computer)" or "")
+                record({number = g.circuit}, "generator", {value = state, generator = g})
+            end
+        end
+    else
+        g.pending = nil
+    end
+end
+
+--- Driver API: a generator was found.
+function circuits.addGenerator(self, dev)
+    local g = {dev = dev, name = circuits.generatorName(dev)}
+    insert(self.generators, g)
+    self:refresh(true)
+    log.status("OK", "power", "Found ", g.name, " ", dev.name, ": ", g.state or "?", ", ", circuits.mw(g.made),
+        " of ", circuits.mw(g.most), g.circuit and (", on circuit " .. g.circuit) or "")
+end
+
+--- Driver API: a generator is gone.
+function circuits.removeGenerator(self, dev)
+    for i, g in ipairs(self.generators) do
+        if g.dev == dev then
+            remove(self.generators, i)
+            log.status("WARN", "power", g.name, " ", dev.name, " was removed")
+            break
+        end
+    end
+    self:refresh(true)
+end
+
+--- Pauses (standby) or runs a generator; true, or false and why.
+function circuits.setGeneratorStandby(self, g, on)
+    local ok, err = pcall(function()
+        g.dev.object.standby = on == true
+    end)
+    if not ok then
+        return false, tostring(err)
+    end
+    g.changedAt = computer.millis()
+    log.info("power", g.dev.name, " (", g.name, "): ", on and "pause" or "start", " asked by this computer")
+    self:refresh(true)
+    return true
+end
+
+--- Sets a generator's clock speed (1 = 100%); true, or false and why.
+function circuits.setGeneratorClock(self, g, p)
+    local o = g.dev.object
+    local lo, hi = read(o, "minPotential"), read(o, "maxPotential")
+    if read(o, "canChangePotential") == false then
+        return false, "its clock speed can't be changed"
+    end
+    if type(lo) == "number" and type(hi) == "number" and (p < lo - 1e-6 or p > hi + 1e-6) then
+        return false, ("its clock speed goes from %d%% to %d%%%s"):format(math.floor(lo * 100 + 0.5),
+            math.floor(hi * 100 + 0.5), hi <= 1 and " (power shards raise it)" or "")
+    end
+    -- One number, always (a call with too few crashes the game).
+    local ok, err = pcall(function()
+        o:setPotential(p)
+    end)
+    if not ok then
+        return false, tostring(err)
+    end
+    g.changedAt = computer.millis()
+    log.info("power", g.dev.name, " (", g.name, "): clock speed ", math.floor(p * 100 + 0.5),
+        "% asked by this computer")
+    self:refresh(true)
+    return true
+end
 
 --- "between circuit 1 and nothing", "circuit 1 on both sides".
 function circuits.sidesText(sw)
