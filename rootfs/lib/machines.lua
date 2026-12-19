@@ -104,6 +104,14 @@ local machines = {
     -- How long after standby goes off a still machine counts as starting,
     -- not idle or without power (ms).
     RESUME_GRACE = 5000,
+    -- How often a still machine's standby is read again (ms). It is the one
+    -- Factory property FicsIt-Networks reads on the game's own thread, so
+    -- each read waits for the next frame (~16 ms, measured in-game: most
+    -- of a machine's update). A machine whose progress moves isn't paused,
+    -- and a ProductionChanged signal or a pause from this computer has it
+    -- read again at once; a pause from the game's menu on a still machine
+    -- shows within this long.
+    STANDBY_MS = 5000,
     -- How long a stall (idle, waiting for input, output full, no power)
     -- must last before it is reported, so a machine fed a little slower
     -- than it works, or a look between two items, doesn't flicker (ms).
@@ -424,10 +432,26 @@ end
 --- Looks at a machine again: its state, and whether a cycle finished.
 --- States: working, paused, no recipe, no power, waiting for input, output
 --- full, idle.
+--- Whether a machine is paused, read from the game only when it may have
+--- changed (see STANDBY_MS).
+function machines.standby(m, moving, now)
+    if moving then
+        m.standbyAt = now
+        return false
+    end
+    if m.standbyStale or not m.standbyAt or now - m.standbyAt >= machines.STANDBY_MS or m.standby == nil then
+        m.standbyStale, m.standbyAt = nil, now
+        return read(m.object, "standby")
+    end
+    return m.standby
+end
+
 function machines.update(self, m)
     local o = m.object
     local progress = read(o, "progress")
-    local standby = read(o, "standby")
+    local now = computer.millis()
+    local moving = type(progress) == "number" and type(m.progress) == "number" and progress ~= m.progress
+    local standby = machines.standby(m, moving, now)
     -- An extractor has no recipe (and asking for one warns in the game).
     local r = not m.extractor and call(o, "getRecipe") or nil
     local recipeName = r ~= nil and tostring(read(r, "name") or "?") or nil
@@ -440,9 +464,8 @@ function machines.update(self, m)
             log.info("machine", m.dev.name, ": recipe ", text)
         end
     end
-    local now = computer.millis()
     if m.extractor then
-        self:extractorMade(m, now)
+        self:extractorMade(m, now, standby)
     end
     -- A finished cycle: progress started again from near 0.
     if not m.extractor and type(progress) == "number" and type(m.progress) == "number" and progress < m.progress - 0.2 then
@@ -450,7 +473,6 @@ function machines.update(self, m)
         local products = m.recipeInfo and m.recipeInfo.products or {}
         record(m, "made", {products = products})
     end
-    local moving = type(progress) == "number" and type(m.progress) == "number" and progress ~= m.progress
     m.progress = progress
     -- The draw while working, lowest and highest, for this recipe and speed.
     local potential = read(o, "potential")
@@ -631,7 +653,7 @@ end
 --- An extractor's output since the last look: counted items when it
 --- counts them, else its speed times the time it worked. Records a "made"
 --- event for each whole item more.
-function machines.extractorMade(self, m, now)
+function machines.extractorMade(self, m, now, standby)
     local dt = now - (m.madeAt or now)
     m.madeAt = now
     if m.extractor.activator then
@@ -640,7 +662,7 @@ function machines.extractorMade(self, m, now)
     if m.counting then
         m.made = m.made + (m.counted or 0)
         m.counted = 0
-    elseif m.state == "working" and read(m.object, "standby") ~= true then
+    elseif m.state == "working" and standby ~= true then
         local cycle = read(m.object, "cycleTime")
         if type(cycle) == "number" and cycle > 0 then
             m.made = m.made + dt / 1000 / cycle * (m.extractor.perCycle or 1)
@@ -701,8 +723,12 @@ function machines.remove(self, dev)
 end
 
 function machines.find(self, dev)
+    if dev.machine then
+        return dev.machine
+    end
     for _, m in ipairs(self.list) do
         if objects.same(m.object, dev.object) then
+            dev.machine = m
             return m
         end
     end
@@ -727,6 +753,7 @@ function machines.event(self, dev, name, ...)
     log.debug("machine", dev.name, ": ", name, "(", log.str(a), ")")
     if name == "ProductionChanged" then
         m.signal = a
+        m.standbyStale = true
         record(m, "signal", {value = a, quiet = true})
         self:update(m)
     end

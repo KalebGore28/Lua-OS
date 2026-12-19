@@ -16,7 +16,7 @@
 local columns = {}
 
 local concat, max = table.concat, math.max
-local CHAR = "[\0-\x7F\xC2-\xF4][\x80-\xBF]*" -- one UTF-8 character
+local CHAR = "[^\x80-\xBF][\x80-\xBF]*" -- one UTF-8 character (a lead byte, then its continuation bytes)
 
 --- How many characters wide a string is (UTF-8, as the screen shows it).
 function columns.len(text)

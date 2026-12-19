@@ -446,6 +446,7 @@ local function change(e, o)
         if not ok then
             return false, tostring(why)
         end
+        m.standbyStale = true
         machines:update(m)
         return true, o.action == "pause" and "paused (standby)" or "running again"
     elseif o.action == "clock" then

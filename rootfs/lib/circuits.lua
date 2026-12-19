@@ -69,6 +69,7 @@ local insert, remove = table.insert, table.remove
 local circuits = {
     EVENTS = 100,
     REFRESH_MS = 1000,
+    STANDBY_MS = 5000, -- how often a still generator's standby is read again (see readGenerator)
     poles = {}, -- pole devices (from the driver)
     batteries = {}, -- batteries (from the driver): {dev, store, ...}
     switches = {}, -- power switches (from the driver): {dev, on, ...}
@@ -545,7 +546,16 @@ function circuits.readGenerator(g)
     local info = pc ~= nil and call(pc, "getPower") or nil
     g.made = info ~= nil and circuits.number(read(info, "dynProduction")) or nil
     g.most = info ~= nil and circuits.number(read(info, "maxDynProduction")) or nil
-    g.standby = read(o, "standby") == true
+    -- standby is read on the game's own thread, so each read waits for the
+    -- next frame (see machines.STANDBY_MS): a generator that makes power
+    -- isn't paused, and a still one is read again at most every
+    -- STANDBY_MS, or at once after this computer paused or started it.
+    local now = computer.millis()
+    if g.made and g.made > 0.01 then
+        g.standby, g.standbyAt = false, now
+    elseif g.standbyStale or not g.standbyAt or now - g.standbyAt >= circuits.STANDBY_MS then
+        g.standby, g.standbyAt, g.standbyStale = read(o, "standby") == true, now, nil
+    end
     local circuit = pc ~= nil and call(pc, "getCircuit") or nil
     g.fuse = circuit ~= nil and read(circuit, "isFuesed") == true
     -- The fuel inventory is the one that doesn't hold power shards.
@@ -643,6 +653,7 @@ function circuits.setGeneratorStandby(self, g, on)
     if not ok then
         return false, tostring(err)
     end
+    g.standbyStale = true
     g.changedAt = computer.millis()
     log.info("power", g.dev.name, " (", g.name, "): ", on and "pause" or "start", " asked by this computer")
     self:refresh(true)
