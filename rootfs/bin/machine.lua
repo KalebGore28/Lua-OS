@@ -1,8 +1,8 @@
 -- bin/machine.lua
 -- machine [WHICH] [WHAT]   lists the game's recipe machines (Constructor,
--- Assembler, Smelter, ...), sets their recipe, clock speed, production boost
--- and standby, and
--- waits for or follows what they make.
+-- Assembler, Smelter, ...) and miners and extractors, sets their recipe,
+-- clock speed, production boost and standby, and waits for or follows what
+-- they make.
 --
 -- A tool for the game's buildings, so it reads like plain words (the same
 -- pattern as scanner and panel), while behaving like any other command:
@@ -18,8 +18,9 @@ local read, call = machines.read, machines.call
 
 local HELP = [[usage: machine [WHICH] [WHAT]
 
-Lists the recipe machines on the network (Constructor, Assembler, Smelter,
-Foundry, ...), sets them, and waits for or follows what they make.
+Lists the machines on the network (Constructor, Assembler, Smelter, ...,
+and miners and extractors), sets them, and waits for or follows what they
+make.
 
   machine                      list them, numbered
   machine 1                    everything about number 1
@@ -31,6 +32,8 @@ Foundry, ...), sets them, and waits for or follows what they make.
   machine 1 boost 200          production boost in percent, or 2x (Somersloops
                                in the machine raise the most it takes)
   machine 1 pause              standby; start (or resume) runs it again
+  machine 2 count              a miner: count each item its belt takes
+                               (count off: work it out from its speed again)
   machine watch                a line for each thing made and each change
   machine 1 wait made          until it finishes a cycle (made 5: five)
   machine 1 wait stopped       until it stops (no input, output full,
@@ -38,7 +41,8 @@ Foundry, ...), sets them, and waits for or follows what they make.
   machine 1 wait output 50     until its output holds 50 items (or m³)
 
 WHICH   a nickname (set it in the game), a number from the list, all, a
-        kind like constructors, or a device name like machine0. Left out:
+        kind like constructors or miners, or a device name like machine0.
+        Left out:
         all of them (for a change: only if there is just one).
 
 In scripts:
@@ -51,7 +55,7 @@ Flags: --timeout SECONDS (wait gives up, exit 1)  --force (change the
 local ACTIONS = {recipes = "recipes", recipe = "recipe", clock = "clock", speed = "clock", boost = "boost",
                  amplify = "boost", pause = "pause",
                  standby = "pause", stop = "pause", start = "start", resume = "start", unpause = "start",
-                 run = "start", watch = "watch", wait = "wait"}
+                 run = "start", watch = "watch", wait = "wait", count = "count"}
 
 local function nickOf(object)
     local ok, nick = pcall(function()
@@ -82,8 +86,9 @@ local function pick(all, word)
     local found = {}
     for _, entry in ipairs(all) do
         local kind = entry.m.name:lower()
+        local family = entry.m.extractor and entry.m.extractor.kind
         if entry.device == lower or (entry.nick and entry.nick:lower() == lower) or kind == lower or
-            kind .. "s" == lower then
+            kind .. "s" == lower or (family and (family == lower or family .. "s" == lower)) then
             insert(found, entry)
         end
     end
@@ -96,7 +101,8 @@ end
 
 local function stateText(m)
     local text = m.state or "?"
-    if m.state == "working" and type(m.progress) == "number" then
+    -- An extractor's progress means little: several cycles pass a second.
+    if m.state == "working" and type(m.progress) == "number" and not m.extractor then
         text = text .. " " .. percent(m.progress)
     elseif m.detail then
         text = text .. " (" .. m.detail .. ")"
@@ -123,6 +129,33 @@ local function itemsText(items)
     return #parts > 0 and concat(parts, ", ") or "empty"
 end
 
+-- "1,234": thousands set apart, for big counts.
+local function grouped(n)
+    local text = tostring(math.floor(n + 0.5))
+    local done
+    repeat
+        text, done = text:gsub("^(%d+)(%d%d%d)", "%1,%2")
+    until done == 0
+    return text
+end
+
+--- What an extractor digs: "Limestone (impure node)", "Water", "?".
+local function oreText(m)
+    local name = m.ore and m.ore.name or "?"
+    return m.purity and (name .. " (" .. m.purity .. ")") or name
+end
+
+--- "300 a minute" or "300 m³ a minute", nil if unknown.
+local function rateText(m, value)
+    if not value then
+        return nil
+    end
+    if m.ore and machines.isFluid(m.ore) then
+        return ("%g m³ a minute"):format(math.floor(value / 1000 * 10 + 0.5) / 10)
+    end
+    return ("%g a minute"):format(math.floor(value * 10 + 0.5) / 10)
+end
+
 local function madeText(m, times)
     local parts = {}
     for _, p in ipairs(m.recipeInfo and m.recipeInfo.products or {}) do
@@ -132,10 +165,11 @@ local function madeText(m, times)
 end
 
 local function show(entries, shell)
-    shell.print(("%-3s %-18s %-22s %-24s %-6s %s"):format("#", "NAME", "RECIPE", "STATE", "CLOCK", "DEVICE"))
+    shell.print(("%-3s %-18s %-22s %-24s %-6s %s"):format("#", "NAME", "MAKING", "STATE", "CLOCK", "DEVICE"))
     for _, e in ipairs(entries) do
         local m = e.m
-        shell.print(("%-3d %-18s %-22s %-24s %-6s %s"):format(e.number, e.name, m.recipeName or "-", stateText(m),
+        local making = m.extractor and oreText(m) or m.recipeName or "-"
+        shell.print(("%-3d %-18s %-22s %-24s %-6s %s"):format(e.number, e.name, making, stateText(m),
             percent(read(m.object, "potential")), e.device))
     end
 end
@@ -145,18 +179,57 @@ local function details(e, shell)
     shell.print(("%s (machine %d, %s%s)"):format(e.name, e.number, e.device, e.nick and (", " .. m.name) or ""))
     local r = m.recipeInfo
     local cycle = read(o, "cycleTime")
-    shell.print("  recipe:        " .. (r and (r.name .. ": " .. machines.recipeText(r) ..
-        (type(cycle) == "number" and cycle > 0 and (", every %g s"):format(cycle) or "")) or "none"))
+    if m.extractor then
+        local fluid = m.ore and machines.isFluid(m.ore)
+        shell.print("  " .. (fluid and "pumps:  " or "mines:  ") .. "       " .. (m.ore and m.ore.name or
+            "not known yet (it shows once an item leaves it)") ..
+            (m.purity and ((m.purity == "impure" and ", an " or ", a ") .. m.purity .. " node") or ""))
+        local now, base = machines.rate(m)
+        local text = rateText(m, now)
+        if text and base and math.abs(base - now) > 0.01 then
+            text = text .. " (" .. rateText(m, base) .. " at 100%)"
+        end
+        shell.print("  rate:          " .. (text or "?") .. (m.state == "working" and "" or " when working"))
+    else
+        shell.print("  recipe:        " .. (r and (r.name .. ": " .. machines.recipeText(r) ..
+            (type(cycle) == "number" and cycle > 0 and (", every %g s"):format(cycle) or "")) or "none"))
+    end
     shell.print("  state:         " .. stateText(m))
-    shell.print("  made:          " .. (m.made > 0 and (m.made .. " times since boot (" .. madeText(m, m.made) .. ")") or
-        "nothing since boot"))
+    if m.extractor then
+        local what = m.ore and m.ore.name or "items"
+        local amount = m.ore and machines.isFluid(m.ore) and (("%g m³ "):format(math.floor(m.made / 100 + 0.5) / 10)) or
+                           (grouped(m.made) .. " ")
+        -- Since boot, or since counting was last turned on or off.
+        local since = "since boot"
+        if m.madeSince then
+            local secs = math.floor((computer.millis() - m.madeSince) / 1000)
+            local n, unit = secs, "second"
+            if secs >= 3600 then
+                n, unit = math.floor(secs / 3600), "hour"
+            elseif secs >= 60 then
+                n, unit = math.floor(secs / 60), "minute"
+            end
+            since = "in the last " .. n .. " " .. unit .. (n == 1 and "" or "s")
+        end
+        if m.counting then
+            shell.print("  made:          " .. amount .. what .. " " .. since .. ", each one counted")
+        else
+            shell.print("  made:          about " .. amount .. what .. " " .. since .. ", from its speed" ..
+                (#(call(o, "getFactoryConnectors") or {}) > 0 and
+                    ("; machine " .. e.number .. " count counts each one") or ""))
+        end
+    else
+        shell.print("  made:          " .. (m.made > 0 and (m.made .. " times since boot (" .. madeText(m, m.made) .. ")") or
+            "nothing since boot"))
+    end
     local lo, hi = read(o, "minPotential"), read(o, "maxPotential")
     shell.print("  clock speed:   " .. percent(read(o, "potential")) ..
         ((type(lo) == "number" and type(hi) == "number") and (" (" .. percent(lo) .. " to " .. percent(hi) ..
             (hi <= 1 and "; power shards raise it" or "") .. ")") or ""))
     -- Somersloops: more made from the same input, for more power.
     local boost, bmax = read(o, "productionBoost"), read(o, "maxProductionBoost")
-    if type(boost) == "number" then
+    -- Miners take no Somersloops (canChangeProductionBoost is false).
+    if type(boost) == "number" and not (m.extractor and read(o, "canChangeProductionBoost") == false) then
         shell.print("  boost:         " .. percent(boost) .. (type(bmax) == "number" and
             (bmax > 1 + 1e-6 and (" (up to " .. percent(bmax) .. " with its Somersloops)") or
                 " (Somersloops raise it)") or ""))
@@ -175,8 +248,10 @@ local function details(e, shell)
     if type(productivity) == "number" then
         shell.print("  productivity:  " .. percent(productivity) .. " (the game's average)")
     end
-    shell.print("  input:         " .. itemsText((machines.slots(call(o, "getInputInv")))))
-    shell.print("  output:        " .. itemsText((machines.slots(call(o, "getOutputInv")))))
+    if not m.extractor then
+        shell.print("  input:         " .. itemsText((machines.slots(machines.input(m)))))
+    end
+    shell.print("  output:        " .. itemsText((machines.slots(machines.output(m)))))
     -- Pipes, on the machines that take or make fluids.
     local pipes = call(o, "getPipeConnectors")
     if type(pipes) == "table" and #pipes > 0 then
@@ -242,6 +317,9 @@ end
 --- The recipes a machine can make, numbered as listed: {info...}.
 local function recipesOf(m)
     local found = {}
+    if m.extractor then
+        return found
+    end
     for _, r in ipairs(call(m.object, "getRecipes") or {}) do
         insert(found, machines.recipe(r))
     end
@@ -334,6 +412,21 @@ end
 --- Changes one machine; true and what it is now, or false and why.
 local function change(e, o)
     local m = e.m
+    if m.extractor and (o.action == "recipe") then
+        return false, "a " .. (m.extractor.kind or "miner") .. " has no recipe: it takes what is under it"
+    end
+    if o.action == "count" then
+        local word = (o.rest[1] or "on"):lower()
+        if word ~= "on" and word ~= "off" then
+            return false, "count on or count off"
+        end
+        local ok, why = machines:countItems(m, word == "on")
+        if not ok then
+            return false, why
+        end
+        return true, word == "on" and "counting each item its belt takes, from now" or
+                         "working out what it makes from its speed again"
+    end
     if o.action == "pause" or o.action == "start" then
         local ok, why = pcall(function()
             m.object.standby = o.action == "pause"
@@ -403,10 +496,10 @@ local function change(e, o)
         end
         if not o.force then
             local held = {}
-            for _, it in ipairs((machines.slots(call(m.object, "getInputInv")))) do
+            for _, it in ipairs((machines.slots(machines.input(m)))) do
                 insert(held, it)
             end
-            for _, it in ipairs((machines.slots(call(m.object, "getOutputInv")))) do
+            for _, it in ipairs((machines.slots(machines.output(m)))) do
                 insert(held, it)
             end
             if #held > 0 then
@@ -435,8 +528,8 @@ return function(args, shell)
         return OK
     end
     if #all == 0 then
-        shell.eprint("machine: no recipe machines found (run a network cable from this computer's network to a " ..
-                         "Constructor or another machine)")
+        shell.eprint("machine: no machines found (run a network cable from this computer's network to a " ..
+                         "Constructor, a miner or another machine)")
         return FAIL
     end
     local entries = o.which or all
@@ -452,10 +545,15 @@ return function(args, shell)
 
     if o.action == "recipes" then
         local filter = concat(o.rest, " "):lower()
+        if o.which and #entries == 1 and entries[1].m.extractor then
+            shell.eprint("machine: a " .. (entries[1].m.extractor.kind or "miner") ..
+                             " has no recipes: it takes what is under it")
+            return FAIL
+        end
         local shown = {}
         for _, e in ipairs(entries) do
             local name = e.m.name
-            if not shown[name] then
+            if not shown[name] and not e.m.extractor then
                 shown[name] = true
                 if #entries > 1 then
                     shell.print(name .. ":")
@@ -471,7 +569,7 @@ return function(args, shell)
     end
 
     if o.action == "recipe" or o.action == "clock" or o.action == "boost" or o.action == "pause" or
-        o.action == "start" then
+        o.action == "start" or o.action == "count" then
         if not o.which and #all > 1 then
             shell.eprint(("machine: which machine? There are %d: give a number, a nickname, a kind or all " ..
                              "(see machine)"):format(#all))
@@ -567,7 +665,8 @@ return function(args, shell)
         if want == "made" then
             for _, n in ipairs(newEvents(seen)) do
                 if n.ev.what == "made" then
-                    made = made + 1
+                    -- An extractor's event says how many items.
+                    made = made + (n.ev.count or 1)
                     if made >= count then
                         if not o.quiet then
                             shell.print(describe(n))
@@ -591,7 +690,7 @@ return function(args, shell)
                 else
                     local total = 0
                     -- Items, or m³ of a fluid.
-                    for _, it in ipairs((machines.slots(call(m.object, "getOutputInv")))) do
+                    for _, it in ipairs((machines.slots(machines.output(m)))) do
                         total = total + machines.amount(it)
                     end
                     done = total >= count
@@ -599,7 +698,7 @@ return function(args, shell)
                 if done then
                     if not o.quiet then
                         if want == "output" then
-                            shell.print(e.name .. ": " .. itemsText((machines.slots(call(m.object, "getOutputInv")))) ..
+                            shell.print(e.name .. ": " .. itemsText((machines.slots(machines.output(m)))) ..
                                             " in its output")
                         else
                             shell.print(e.name .. ": " .. stateText(m))

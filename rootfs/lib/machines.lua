@@ -55,8 +55,32 @@
 -- Other machines read productionBoost 1.0. The draw range starts again when
 -- the boost changes too.
 --
+-- Miners and extractors (2026-12-19, /root/probe-miner.lua, a Miner Mk.3 on
+-- limestone at 250% and a Water Extractor): FicsIt-Networks has no class of
+-- their own, they are Factory (progress, cycleTime, potential, standby; no
+-- recipe, no input). getInventories() gives the output slot and the power
+-- shard slots (potentialInventory). Nothing says which ore or how pure the
+-- node is, but:
+--   - each cycle makes one item, so the rate is 60 / cycleTime a minute,
+--     and cycleTime follows currentPotential: 60 / (cycleTime x
+--     currentPotential) is the rate at 100%, which against the miner's rate
+--     on a normal node gives the purity (that Mk.3 did 120: impure).
+--   - the belt connector sends ItemTransfer(item) for each item: exactly
+--     100 in 20 s at 5 a second. The first one names the ore; counting them
+--     all is exact but costs a little work per item, so it is opt-in
+--     (countItems). Otherwise what it made is estimated from its speed
+--     while it works, and progress can't be used (at 0.2 s a cycle, five
+--     cycles pass between two looks).
+--   - a Water Extractor has no belt connector: it fills its output slot in
+--     litres and a pipe takes it away; 2000 litres a cycle (120 m³ a minute
+--     at 100%, a 1 s cycle).
+--
 -- self.list: {dev, object, name (Constructor, ...), state (see STATES),
---   made (cycles since boot), progress, events = {{seq, at, what, ...}}}.
+--   made (cycles since boot, or items for an extractor), progress, events =
+--   {{seq, at, what, ...}}}. An extractor also has extractor (its EXTRACTORS
+--   entry), ore ({name, form, max}, once known), counting (made is counted
+--   from signals), madeSince (when counting was turned on or off: made
+--   starts again then) and purity.
 local objects = require("objects")
 local log = require("log")
 
@@ -90,10 +114,27 @@ local NAMES = {
     Build_Converter_C = "Converter"
 }
 
+-- Miners and extractors, by type: normal is the items a minute it makes at
+-- 100% on a normal node (one item a cycle); perCycle is litres a cycle for
+-- the ones that pump. kind is the word for it in the machine command.
+local EXTRACTORS = {
+    Build_MinerMk1_C = {name = "Miner Mk.1", kind = "miner", normal = 60, perCycle = 1},
+    Build_MinerMk2_C = {name = "Miner Mk.2", kind = "miner", normal = 120, perCycle = 1},
+    Build_MinerMk3_C = {name = "Miner Mk.3", kind = "miner", normal = 240, perCycle = 1},
+    Build_WaterPump_C = {name = "Water Extractor", kind = "extractor", perCycle = 2000,
+                         ore = {name = "Water", form = 2, max = 50000}},
+    Build_OilPump_C = {name = "Oil Extractor", kind = "extractor"},
+    Build_FrackingExtractor_C = {name = "Resource Well Extractor", kind = "extractor"}
+}
+machines.EXTRACTORS = EXTRACTORS
+-- How close the rate must come to impure (x0.5), normal or pure (x2).
+local PURITY_SLACK = 0.15
+
 --- A machine's name for people: "Constructor", or its type tidied up.
 function machines.typeLabel(object)
     local t = objects.typeName(object)
-    return NAMES[t] or (t:gsub("^Build_", ""):gsub("_C$", ""):gsub("Mk1$", ""):gsub("_", " "))
+    local x = EXTRACTORS[t]
+    return NAMES[t] or (x and x.name) or (t:gsub("^Build_", ""):gsub("_C$", ""):gsub("Mk1$", ""):gsub("_", " "))
 end
 
 local function read(object, name)
@@ -204,6 +245,58 @@ function machines.slots(inv)
     return found, size
 end
 
+--- A machine's output inventory (an extractor's: the one of getInventories
+--- that doesn't hold power shards), or nil.
+function machines.output(m)
+    if not m.extractor then
+        return call(m.object, "getOutputInv")
+    end
+    local shards = read(m.object, "potentialInventory")
+    for _, inv in ipairs(call(m.object, "getInventories") or {}) do
+        if not (shards ~= nil and objects.same(inv, shards)) then
+            return inv
+        end
+    end
+    return nil
+end
+
+--- A machine's input inventory; nil for an extractor (it has none).
+function machines.input(m)
+    if m.extractor then
+        return nil
+    end
+    return call(m.object, "getInputInv")
+end
+
+--- An extractor's rate: items (or litres) a minute now, and at 100%. Nil
+--- when it can't be told (no cycle time, or a pump of unknown size).
+function machines.rate(m)
+    local cycle, current = read(m.object, "cycleTime"), read(m.object, "currentPotential")
+    local per = m.extractor and m.extractor.perCycle
+    if not per or type(cycle) ~= "number" or cycle <= 0 then
+        return nil
+    end
+    local now = per * 60 / cycle
+    local base = type(current) == "number" and current > 0 and now / current or nil
+    return now, base
+end
+
+--- "impure", "normal" or "pure", from how fast a miner digs at 100%; nil
+--- for a pump or a rate that matches none.
+local function purityOf(m)
+    local normal = m.extractor and m.extractor.normal
+    local _, base = machines.rate(m)
+    if not normal or not base then
+        return nil
+    end
+    for _, p in ipairs({{"impure", 0.5}, {"normal", 1}, {"pure", 2}}) do
+        if math.abs(base / (normal * p[2]) - 1) <= PURITY_SLACK then
+            return p[1]
+        end
+    end
+    return nil
+end
+
 --- The machine's power: has it any (true/false/nil), and its circuit.
 function machines.power(m)
     local connectors = call(m.object, "getPowerConnectors")
@@ -236,13 +329,44 @@ function machines.seq()
     return seq
 end
 
+--- Why a stopped machine isn't working: "output full" (with what), "no
+--- power" (fuse blown), or "idle". Shared by recipe machines and
+--- extractors.
+local function powerReason(m)
+    if machines.power(m) == false then
+        -- Say so when the fuse of its circuit is blown.
+        local connectors = call(m.object, "getPowerConnectors")
+        local pc = type(connectors) == "table" and connectors[1] or nil
+        local circuit = pc ~= nil and call(pc, "getCircuit") or nil
+        if circuit ~= nil and read(circuit, "isFuesed") == true then
+            return "no power", "fuse blown"
+        end
+        return "no power", nil
+    end
+    return nil
+end
+
+--- Why a still extractor isn't working: its output slot is full (the belt
+--- or pipe is backed up), no power, or idle.
+local function extractorIdle(m)
+    local it = machines.slots(machines.output(m))[1]
+    if it and it.max and it.count + (m.extractor.perCycle or 1) > it.max then
+        return "output full", it.name
+    end
+    local state, detail = powerReason(m)
+    if state then
+        return state, detail
+    end
+    return "idle", nil
+end
+
 --- Why a stopped machine isn't working: "waiting for input" (with what
 --- it lacks), "output full", "no power", or "idle". Input and output come
 --- first: with the game's no-power cheat on, a machine with no power cable
 --- works anyway and hasPower stays false (seen on a Packager), so power is
 --- only the reason when nothing else is.
 local function whyIdle(m, recipe)
-    local input = call(m.object, "getInputInv")
+    local input = machines.input(m)
     local have = {}
     for _, it in ipairs((machines.slots(input))) do
         have[it.name] = (have[it.name] or 0) + it.count
@@ -258,7 +382,7 @@ local function whyIdle(m, recipe)
             shortest, fewest = need.name, cycles
         end
     end
-    local output = call(m.object, "getOutputInv")
+    local output = machines.output(m)
     local held = {}
     for _, it in ipairs((machines.slots(output))) do
         held[it.name] = it
@@ -269,15 +393,9 @@ local function whyIdle(m, recipe)
             return "output full", p.name
         end
     end
-    if machines.power(m) == false then
-        -- Say so when the fuse of its circuit is blown.
-        local connectors = call(m.object, "getPowerConnectors")
-        local pc = type(connectors) == "table" and connectors[1] or nil
-        local circuit = pc ~= nil and call(pc, "getCircuit") or nil
-        if circuit ~= nil and read(circuit, "isFuesed") == true then
-            return "no power", "fuse blown"
-        end
-        return "no power", nil
+    local pstate, pdetail = powerReason(m)
+    if pstate then
+        return pstate, pdetail
     end
     -- The game said it stopped (3) though it has its input now: it ran short
     -- and the game hasn't looked at it again yet (it does every 5 s).
@@ -294,7 +412,8 @@ function machines.update(self, m)
     local o = m.object
     local progress = read(o, "progress")
     local standby = read(o, "standby")
-    local r = call(o, "getRecipe")
+    -- An extractor has no recipe (and asking for one warns in the game).
+    local r = not m.extractor and call(o, "getRecipe") or nil
     local recipeName = r ~= nil and tostring(read(r, "name") or "?") or nil
     if recipeName ~= m.recipeName then
         m.recipeName = recipeName
@@ -305,8 +424,12 @@ function machines.update(self, m)
             log.info("machine", m.dev.name, ": recipe ", text)
         end
     end
+    local now = computer.millis()
+    if m.extractor then
+        self:extractorMade(m, now)
+    end
     -- A finished cycle: progress started again from near 0.
-    if type(progress) == "number" and type(m.progress) == "number" and progress < m.progress - 0.2 then
+    if not m.extractor and type(progress) == "number" and type(m.progress) == "number" and progress < m.progress - 0.2 then
         m.made = m.made + 1
         local products = m.recipeInfo and m.recipeInfo.products or {}
         record(m, "made", {products = products})
@@ -326,7 +449,6 @@ function machines.update(self, m)
             m.drawHigh = math.max(m.drawHigh or draw, draw)
         end
     end
-    local now = computer.millis()
     if standby ~= true and m.standby == true then
         m.resumedAt = now
     end
@@ -334,7 +456,7 @@ function machines.update(self, m)
     local state, detail
     if standby == true then
         state = "paused"
-    elseif r == nil then
+    elseif r == nil and not m.extractor then
         state = "no recipe"
     elseif moving then
         state = "working"
@@ -345,6 +467,8 @@ function machines.update(self, m)
         -- machine has no power: seen in-game). Just after standby goes off
         -- the game takes a moment to run it again.
         state = "starting"
+    elseif m.extractor then
+        state, detail = extractorIdle(m)
     else
         state, detail = whyIdle(m, m.recipeInfo)
     end
@@ -392,11 +516,145 @@ end
 --- Driver API: a machine was found.
 function machines.add(self, dev)
     local m = {dev = dev, object = dev.object, name = machines.typeLabel(dev.object), made = 0, events = {}}
+    if dev.kind == "Extractor" then
+        local t = objects.typeName(dev.object)
+        m.extractor = EXTRACTORS[t] or {name = m.name, kind = "extractor"}
+        m.ore = m.extractor.ore
+        m.madeAt, m.madeShown = computer.millis(), 0
+    end
     insert(self.list, m)
     pcall(event.listen, dev.object)
     self:update(m)
+    if m.extractor then
+        m.purity = purityOf(m)
+        self:learnOre(m)
+    end
     log.status("OK", "machine", "Found ", m.name, " ", dev.name, ": ",
         m.recipeName and ("making " .. m.recipeName) or m.state)
+end
+
+--- An extractor's belt connectors (outputs), or {}.
+local function beltConnectors(m)
+    local found = {}
+    for _, c in ipairs(call(m.object, "getFactoryConnectors") or {}) do
+        if read(c, "direction") == 1 then
+            insert(found, c)
+        end
+    end
+    return found
+end
+
+--- Listens to an extractor's belt connectors (their ItemTransfer signals
+--- come to childEvent), or stops.
+local function listenBelt(m, on)
+    if on and not m.listening then
+        local devices = require("devices")
+        for _, c in ipairs(beltConnectors(m)) do
+            devices:addChild(m.dev, c)
+            m.listening = true
+        end
+    elseif not on and m.listening then
+        require("devices"):removeChild(m.dev)
+        m.listening = nil
+    end
+end
+
+--- Finds out what an extractor digs: from its output slot, or else from
+--- the first item that passes its belt connector (then it stops listening,
+--- unless it counts them).
+function machines.learnOre(self, m)
+    if m.ore then
+        return
+    end
+    local it = machines.slots(machines.output(m))[1]
+    if it then
+        m.ore = {name = it.name, form = it.form, max = it.max}
+        return
+    end
+    listenBelt(m, true)
+end
+
+--- Counts every item an extractor's belt takes (on), or goes back to
+--- estimating them from its speed (off). True, or false and why.
+function machines.countItems(self, m, on)
+    if not m.extractor then
+        return false, "a recipe machine's cycles are counted already"
+    end
+    if on then
+        if #beltConnectors(m) == 0 then
+            return false, "it has no belt to count items on (what it makes is worked out from its speed)"
+        end
+        if not m.counting then
+            -- Counted from now: the estimate so far is dropped.
+            m.counting, m.madeSince, m.madeAt = true, computer.millis(), computer.millis()
+            m.made, m.madeShown, m.counted = 0, 0, 0
+        end
+        listenBelt(m, true)
+        log.info("machine", m.dev.name, ": counting each item")
+    else
+        if m.counting then
+            -- Estimated from now: the exact count so far is dropped.
+            m.madeSince, m.madeAt, m.made, m.madeShown = computer.millis(), computer.millis(), 0, 0
+        end
+        m.counting = nil
+        if m.ore then
+            listenBelt(m, false)
+        end
+        log.info("machine", m.dev.name, ": estimating what it makes from its speed")
+    end
+    return true
+end
+
+--- An extractor's output since the last look: counted items when it
+--- counts them, else its speed times the time it worked. Records a "made"
+--- event for each whole item more.
+function machines.extractorMade(self, m, now)
+    local dt = now - (m.madeAt or now)
+    m.madeAt = now
+    if m.counting then
+        m.made = m.made + (m.counted or 0)
+        m.counted = 0
+    elseif m.state == "working" and read(m.object, "standby") ~= true then
+        local cycle = read(m.object, "cycleTime")
+        if type(cycle) == "number" and cycle > 0 then
+            m.made = m.made + dt / 1000 / cycle * (m.extractor.perCycle or 1)
+        end
+    end
+    local whole = math.floor(m.made + 1e-9)
+    if whole > (m.madeShown or 0) then
+        local n = whole - (m.madeShown or 0)
+        m.madeShown = whole
+        local ore = m.ore or {name = "items", form = 1}
+        record(m, "made", {products = {{name = ore.name, count = n, form = ore.form, max = ore.max}}, count = n})
+    end
+    local purity = purityOf(m)
+    if purity then
+        m.purity = purity
+    end
+    if not m.ore and not m.listening then
+        self:learnOre(m)
+    end
+end
+
+--- Driver API: a signal from a part of a machine (an extractor's belt
+--- connector: ItemTransfer, one per item).
+function machines.childEvent(self, dev, child, name, item)
+    local m = self:find(dev)
+    if not m or name ~= "ItemTransfer" then
+        return
+    end
+    if not m.ore and item ~= nil then
+        local itype = read(item, "type")
+        if itype ~= nil then
+            m.ore = {name = tostring(read(itype, "name") or "?"), form = read(itype, "form"), max = read(itype, "max")}
+            log.info("machine", dev.name, ": mines ", m.ore.name)
+        end
+    end
+    if m.counting then
+        m.counted = (m.counted or 0) + 1
+    elseif m.ore then
+        listenBelt(m, false)
+    end
 end
 
 --- Driver API: it is gone.
@@ -405,6 +663,9 @@ function machines.remove(self, dev)
         if objects.same(m.object, dev.object) then
             if objects.valid(dev.object) then
                 pcall(event.ignore, dev.object)
+            end
+            if m.listening then
+                require("devices"):removeChild(dev)
             end
             remove(self.list, i)
             log.status("WARN", "machine", m.name, " ", dev.name, " was removed")

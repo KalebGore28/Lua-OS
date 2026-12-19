@@ -1,16 +1,19 @@
 -- /lib/modules/factory/machine.lua
 -- Driver for the game's recipe machines (Constructor, Assembler, Smelter,
--- Foundry, ...), connected by network cable: the cable puts an adapter on
--- the machine by itself. FicsIt-Networks gives them all the Manufacturer
--- API; lib/machines.lua follows their state, and the machine command uses
--- them.
+-- Foundry, ...) and miners and extractors, connected by network cable: the
+-- cable puts an adapter on the machine by itself. FicsIt-Networks gives
+-- recipe machines the Manufacturer API; miners and extractors are only
+-- Factory, so they are matched by type. lib/machines.lua follows their
+-- state, and the machine command uses them.
 local machines = require("machines")
 
 return {
     name = "machine",
     description = "Recipe machines",
     match = {
-        {bus = "network", class = "Manufacturer", kind = "Machine", label = "Recipe machine"}
+        {bus = "network", class = "Manufacturer", kind = "Machine", label = "Recipe machine"},
+        {bus = "network", class = "Factory", kind = "Extractor", label = "Miner or extractor",
+         types = {"^Build_Miner", "^Build_WaterPump_C$", "^Build_OilPump_C$", "^Build_FrackingExtractor_C$"}}
     },
     prefix = "machine",
     probe = function(dev)
@@ -24,5 +27,9 @@ return {
     end,
     event = function(dev, name, ...)
         machines:event(dev, name, ...)
+    end,
+    -- An extractor's belt connector: ItemTransfer for each item.
+    childEvent = function(dev, child, name, ...)
+        machines:childEvent(dev, child, name, ...)
     end
 }
