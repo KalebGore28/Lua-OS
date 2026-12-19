@@ -20,23 +20,37 @@ function objects.valid(object)
     return ok and type(text) == "string" and not text:find("(invalid)", 1, true)
 end
 
+--- A text that names one object, for tables keyed by object: tostring
+--- gives "Object<Build_Miner_C>: 5963C37 [AEF0...]", the same for every
+--- handle to one object and different for different objects (checked
+--- in-game with 22 network components and a belt connector, 2026-12-19).
+--- A string (a drive's name) is its own key; an invalid handle has none.
+function objects.key(object)
+    local t = type(object)
+    if t == "string" then
+        return object
+    elseif t ~= "userdata" and t ~= "table" then
+        return nil
+    end
+    local ok, text = pcall(tostring, object)
+    if ok and type(text) == "string" and not text:find("(invalid)", 1, true) then
+        return text
+    end
+    return nil
+end
+local key = objects.key
+
 --- True if a and b are the same object. An invalid handle is the same only
 --- as itself (the very same handle), so a list can still find and drop it.
 function objects.same(a, b)
     if rawequal(a, b) then
         return true
     end
-    -- == only asks the game when both are objects of the same kind.
     if type(a) ~= type(b) or (type(a) ~= "userdata" and type(a) ~= "table") then
         return false
     end
-    if not objects.valid(a) or not objects.valid(b) then
-        return false
-    end
-    local ok, equal = pcall(function()
-        return a == b
-    end)
-    return ok and equal == true
+    local ka = key(a)
+    return ka ~= nil and ka == key(b)
 end
 
 --- The short name of an object's type, from tostring ("Object<ModuleSwitch>"

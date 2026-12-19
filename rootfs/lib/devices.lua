@@ -57,7 +57,10 @@ local devices = {
     SCAN_MS = 1000,     -- how often to look for added or removed hardware
     drivers = {},       -- loaded drivers, in load order
     list = {},          -- devices present now, in the order they were found
-    children = {},      -- {object, dev}: parts of devices that send their own events
+    children = {},      -- {object, key, dev}: parts of devices that send their own events
+    byKey = {},         -- objects.key(object) -> device
+    childByKey = {},    -- objects.key(object) -> child
+    byId = {},          -- a network component's id -> device
 }
 
 -- Local Functions --
@@ -65,6 +68,8 @@ local insert, remove, sort, concat = table.insert, table.remove, table.sort, tab
 ---------------------
 
 local last_scan = nil
+-- For each driver match, the components it turned down (id or key -> true).
+local rejected = setmetatable({}, {__mode = "k"})
 
 -- Listing /dev worked at least once since this computer booted; when it
 -- last failed (ms), so a computer that never had it doesn't try every second.
@@ -123,11 +128,8 @@ local function listBus(bus, class)
             if not component then
                 return {}
             end
-            local ids = component.findComponent(classObject)
-            if #ids == 0 then
-                return {}
-            end
-            return component.proxy(ids)
+            -- The ids only: scan asks for the objects it hasn't seen.
+            return component.findComponent(classObject)
         end
         error("unknown bus '" .. tostring(bus) .. "'")
     end)
@@ -142,16 +144,6 @@ local function listBus(bus, class)
         return nil
     end
     log.warn("devices", "Could not list ", bus, " ", tostring(class), ": ", found)
-    return nil
-end
-
---- The index of the entry in `list` whose object is `object`, or nil.
-local function indexOf(list, object)
-    for i, entry in ipairs(list) do
-        if objects.same(entry.object, object) then
-            return i
-        end
-    end
     return nil
 end
 
@@ -238,6 +230,8 @@ local function attach(self, found)
     local dev = {
         name = newName(driver),
         object = found.object,
+        key = found.key,
+        id = found.id,
         bus = found.match.bus,
         class = found.match.class,
         kind = found.match.kind or "Device",
@@ -245,6 +239,12 @@ local function attach(self, found)
         type = devices.typeName(found.object)
     }
     insert(self.list, dev)
+    if dev.key then
+        self.byKey[dev.key] = dev
+    end
+    if dev.id then
+        self.byId[dev.id] = dev
+    end
     local ok, accepted, err = pcall(driver.probe, dev)
     if ok and accepted ~= false then
         dev.driver = driver
@@ -258,6 +258,12 @@ end
 --- Tells a device's driver it is gone.
 local function detach(self, i)
     local dev = remove(self.list, i)
+    if dev.key and self.byKey[dev.key] == dev then
+        self.byKey[dev.key] = nil
+    end
+    if dev.id and self.byId[dev.id] == dev then
+        self.byId[dev.id] = nil
+    end
     devices:removeChild(dev)
     if dev.driver and dev.driver.remove then
         local ok, err = pcall(dev.driver.remove, dev)
@@ -281,18 +287,60 @@ function devices.scan(self, force)
     local perf = require("perf")
     local listed = perf.on and computer.millis()
     -- Everything present now, each with the first driver that matches it.
-    local present = {}
+    -- Each bus and class is listed once (several drivers match Factory), and
+    -- a network component is only fetched when it is new: one this computer
+    -- has is kept, and one a match turned down is remembered (a component's
+    -- type never changes).
+    local lists = {}
+    local here = {} -- id or key -> true, for each device still present
+    local present = {} -- new ones: {object, key, id, driver, match}
     local unlisted = {} -- buses that could not be listed: their devices stay
     for _, driver in ipairs(self.drivers) do
         for _, match in ipairs(driver.match) do
-            local found = listBus(match.bus, match.class)
+            local listKey = match.bus .. "\0" .. tostring(match.class)
+            local found = lists[listKey]
             if found == nil then
-                unlisted[match.bus] = true
+                found = listBus(match.bus, match.class) or false
+                lists[listKey] = found
             end
-            for _, object in ipairs(found or {}) do
-                if (not match.type or devices.typeName(object) == match.type) and
-                    (not match.types or devices.typeMatches(object, match.types)) and not indexOf(present, object) then
-                    insert(present, {object = object, driver = driver, match = match})
+            if found == false then
+                unlisted[match.bus] = true
+            else
+                local refused = rejected[match]
+                if not refused then
+                    refused = {}
+                    rejected[match] = refused
+                end
+                for _, item in ipairs(found) do
+                    local id = match.bus == "network" and item or nil
+                    local object, k
+                    if id then
+                        if not here[id] and not refused[id] then
+                            if self.byId[id] then
+                                here[id] = true
+                            else
+                                local ok, proxy = pcall(component.proxy, id)
+                                object = ok and proxy or nil
+                                k = object and objects.key(object)
+                            end
+                        end
+                    else
+                        object, k = item, objects.key(item)
+                        if k and (here[k] or refused[k]) then
+                            object = nil
+                        elseif k and self.byKey[k] then
+                            here[k], object = true, nil
+                        end
+                    end
+                    if object and k then
+                        if (not match.type or devices.typeName(object) == match.type) and
+                            (not match.types or devices.typeMatches(object, match.types)) then
+                            here[id or k] = true
+                            insert(present, {object = object, key = k, id = id, driver = driver, match = match})
+                        else
+                            refused[id or k] = true
+                        end
+                    end
                 end
             end
         end
@@ -302,14 +350,13 @@ function devices.scan(self, force)
         perf.add("devices: finding hardware", computer.millis() - listed)
     end
     for i = #self.list, 1, -1 do
-        if not unlisted[self.list[i].bus] and not indexOf(present, self.list[i].object) then
+        local dev = self.list[i]
+        if not unlisted[dev.bus] and not here[dev.id or dev.key or ""] then
             detach(self, i)
         end
     end
     for _, found in ipairs(present) do
-        if not indexOf(self.list, found.object) then
-            attach(self, found)
-        end
+        attach(self, found)
     end
 
     -- Drivers that do some work regularly (like routing items).
@@ -349,13 +396,17 @@ end
 --- its own events (like a module on a control panel, which is not
 --- connected by cable itself): they go to dev's driver as childEvent.
 function devices.addChild(self, dev, object)
-    for _, child in ipairs(self.children) do
-        if objects.same(child.object, object) then
-            child.dev = dev
-            return
-        end
+    local k = objects.key(object)
+    local child = k and self.childByKey[k]
+    if child then
+        child.dev = dev
+        return
     end
-    insert(self.children, {object = object, dev = dev})
+    child = {object = object, key = k, dev = dev}
+    insert(self.children, child)
+    if k then
+        self.childByKey[k] = child
+    end
     pcall(event.listen, object)
 end
 
@@ -368,6 +419,9 @@ function devices.removeChild(self, dev, object)
             if objects.valid(child.object) then
                 pcall(event.ignore, child.object)
             end
+            if child.key and self.childByKey[child.key] == child then
+                self.childByKey[child.key] = nil
+            end
             remove(self.children, i)
         end
     end
@@ -376,12 +430,11 @@ end
 --- Hands an event to the driver of the device that sent it.
 ---@return boolean true if a driver took it
 function devices.handleEvent(self, name, sender, ...)
-    local i = indexOf(self.list, sender)
-    local dev = i and self.list[i]
+    local k = objects.key(sender)
+    local dev = k and self.byKey[k]
     if not dev then
         -- A part of a device (devices.addChild)?
-        local c = indexOf(self.children, sender)
-        local child = c and self.children[c]
+        local child = k and self.childByKey[k]
         if child and child.dev.driver and child.dev.driver.childEvent then
             local ok, err = pcall(child.dev.driver.childEvent, child.dev, sender, name, ...)
             if not ok then
