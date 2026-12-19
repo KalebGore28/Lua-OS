@@ -47,6 +47,34 @@ Only the parts of the API that Lua-OS uses are emulated. If the OS starts
 using something new, add it to `dev/fin.lua`. Anything missing fails with a
 clear error, rather than quietly doing nothing.
 
+## Run commands on a computer in the game
+
+`dev/ingame` runs a command line on a Lua-OS computer in the running game and
+prints what it printed. The computer's drive is a folder on the PC running
+the game, so it drops the command as a job into that drive's
+`/var/spool/sh`, where `spoold` runs it with `sh`. Turn spoold on first, on
+that computer only (anything in the spool runs as root):
+
+```sh
+systemctl enable --now spoold      # in the game, on the computer
+```
+
+```sh
+dev/ingame 'power generators'      # its output and its exit status
+dev/ingame -f script.sh            # a script
+dev/ingame --reboot                # reboot, wait until it is back
+dev/ingame --status                # does spoold answer?
+dev/ingame -d 03F7 'uname -a'      # another computer's drive (a folder, or
+                                   # the start of its id in the game's
+                                   # Computers folder)
+```
+
+A job waits 60 s at most (`-t SECONDS`), then is cancelled like Ctrl+C. The
+game must be running and not paused. When the computer doesn't answer,
+`dev/ingame` says why it may not be: spoold isn't running, the computer
+crashed (with the traceback from its log), or its log stopped changing. A
+crashed computer has to be restarted in the game.
+
 ## Logging from your code
 
 ```lua

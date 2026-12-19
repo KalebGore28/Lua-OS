@@ -1,0 +1,175 @@
+#!/bin/bash
+# dev/ingame: runs a command line on a Lua-OS computer in the running game,
+# through spoold (rootfs/bin/spoold.lua), and prints what it printed.
+#
+#   dev/ingame 'power generators'        run one command line
+#   dev/ingame -f script.sh              run a script
+#   dev/ingame --reboot                  reboot, and wait until it is back
+#   dev/ingame --status                  is spoold running there?
+#
+#   -d DRIVE    the computer's drive: a folder, or the start of a drive id in
+#               the game's Computers folder (default: this repo's rootfs)
+#   -t SECONDS  how long to wait for the job (default 60); then it is
+#               cancelled, like Ctrl+C
+#
+# The computer needs spoold on: systemctl enable --now spoold. The game must
+# be running (not paused) with the computer on.
+#
+# Exit status: the job's, 124 when it didn't finish in time, 125 when the
+# computer didn't answer or stopped while running it.
+set -u
+
+COMPUTERS="$HOME/Library/Application Support/CrossOver/Bottles/Steam/drive_c/users/crossover/AppData/Local/FactoryGame/Saved/SaveGames/Computers"
+drive="$(cd "$(dirname "$0")/.." && pwd)/rootfs"
+timeout=60
+timeout_set=""
+mode=run
+script=""
+
+usage() {
+    sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'
+    exit "$1"
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -d) drive="$2"; shift 2 ;;
+        -t) timeout="$2"; timeout_set="$2"; shift 2 ;;
+        -f) script="$(cat "$2")" || exit 2; shift 2 ;;
+        --reboot) mode=reboot; shift ;;
+        --status) mode=status; shift ;;
+        -h|--help) usage 0 ;;
+        --) shift; break ;;
+        -*) echo "ingame: unknown option $1" >&2; usage 2 >&2 ;;
+        *) break ;;
+    esac
+done
+if [ "$mode" = run ] && [ -z "$script" ]; then
+    [ $# -gt 0 ] || usage 2 >&2
+    script="$*"
+fi
+
+# A drive id (or its start) in the game's Computers folder.
+if [ ! -d "$drive" ]; then
+    match=$(ls -d "$COMPUTERS/$drive"* 2>/dev/null | head -1)
+    if [ -z "$match" ]; then
+        echo "ingame: no drive $drive (a folder, or a drive id in the game's Computers folder)" >&2
+        exit 2
+    fi
+    drive="$match"
+fi
+spool="$drive/var/spool/sh"
+
+# The computer's log: named after the host name spoold reported, else the
+# newest one.
+logfile() {
+    local host
+    host=$(sed -n 's/^host=//p' "$spool/ready" 2>/dev/null)
+    if [ -n "$host" ] && [ -f "$drive/var/log/$host.log" ]; then
+        echo "$drive/var/log/$host.log"
+    else
+        ls -t "$drive"/var/log/*.log 2>/dev/null | head -1
+    fi
+}
+
+# Says why the computer may not be answering.
+diagnose() {
+    local log age
+    log=$(logfile)
+    if [ ! -f "$spool/ready" ]; then
+        echo "ingame: spoold isn't running there (systemctl enable --now spoold)" >&2
+        return
+    fi
+    if [ -z "$log" ]; then
+        echo "ingame: is spoold running there? (systemctl status spoold)" >&2
+    else
+        age=$(( $(date +%s) - $(stat -f %m "$log") ))
+        if awk '/---- boot ----/ { crashed = 0 } /Main loop crashed|panic/ { crashed = 1 } END { exit !crashed }' "$log"; then
+            echo "ingame: the computer crashed; from $log:" >&2
+            awk '/---- boot ----/ { n = 0 } { lines[n++] = $0 } END { for (i = 0; i < n; i++) print lines[i] }' "$log" |
+                grep -A30 -E "Main loop crashed|panic" | head -40 >&2
+        elif [ "$age" -gt 10 ]; then
+            echo "ingame: its log hasn't changed for ${age} s: is the game running and not paused, with the computer on?" >&2
+        else
+            echo "ingame: the computer is running: is spoold? (systemctl status spoold)" >&2
+        fi
+    fi
+}
+
+# Runs $1 as a job; prints its output; returns its exit status.
+run_job() {
+    local id="$(date +%Y%m%d-%H%M%S)-$$-$RANDOM"
+    local base="$spool/$id" waited=0 limit=$(( timeout * 5 )) status
+    mkdir -p "$spool" || return 125
+    printf '%s\n' "$1" > "$base.tmp" && mv "$base.tmp" "$base.sh" || return 125
+    while [ ! -f "$base.done" ]; do
+        if [ "$waited" -ge "$limit" ]; then
+            touch "$base.cancel"
+            for _ in $(seq 25); do
+                [ -f "$base.done" ] && break
+                sleep 0.2
+            done
+            if [ ! -f "$base.done" ]; then
+                [ -f "$base.out" ] && cat "$base.out"
+                echo "ingame: no answer after ${timeout} s" >&2
+                diagnose
+                rm -f "$base.sh" "$base.out" "$base.cancel"
+                return 125
+            fi
+            cat "$base.out" 2>/dev/null
+            echo "ingame: cancelled after ${timeout} s" >&2
+            rm -f "$base".*
+            return 124
+        fi
+        sleep 0.2
+        waited=$(( waited + 1 ))
+    done
+    cat "$base.out" 2>/dev/null
+    status=$(sed -n 's/^status=//p' "$base.done")
+    rm -f "$base".*
+    if [ "$status" = lost ]; then
+        echo "ingame: the computer stopped while running it (a crash or a reboot)" >&2
+        diagnose
+        return 125
+    fi
+    return "${status:-125}"
+}
+
+case "$mode" in
+    status)
+        # The ready file stays after a crash: an empty job shows it answers.
+        if [ -f "$spool/ready" ] && timeout=${timeout_set:-10} run_job true; then
+            cat "$spool/ready"
+            exit 0
+        fi
+        exit 1
+        ;;
+    run)
+        run_job "$script"
+        exit $?
+        ;;
+    reboot)
+        if [ ! -f "$spool/ready" ]; then
+            diagnose
+            exit 125
+        fi
+        run_job reboot || exit $?
+        # It reboots a moment after the job ends; its next start writes ready.
+        rm -f "$spool/ready"
+        waited=0
+        while [ ! -f "$spool/ready" ]; do
+            if [ "$waited" -ge $(( timeout * 5 )) ]; then
+                echo "ingame: not back after ${timeout} s" >&2
+                diagnose
+                exit 125
+            fi
+            sleep 0.2
+            waited=$(( waited + 1 ))
+        done
+        log=$(logfile)
+        # What the new boot logged that wasn't INFO or DEBUG.
+        awk '/---- boot ----/ { n = 0 } { lines[n++] = $0 } END { for (i = 0; i < n; i++) print lines[i] }' "$log" |
+            grep -E "\] (WARN|ERROR)" | head -20
+        echo "back up: $(tr '\n' ' ' < "$spool/ready")"
+        ;;
+esac

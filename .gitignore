@@ -18,5 +18,7 @@
 # Packages installed on the dev computer itself (pacman -S), and their records
 /rootfs/var/lib/*
 /rootfs/var/cache/*
+# Jobs for spoold, and their output (tools/fin)
+/rootfs/var/spool/
 /rootfs/bin/nc.lua
 /rootfs/etc/conveyor.conf

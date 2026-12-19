@@ -1,0 +1,10 @@
+[Unit]
+Description=Run the shell jobs dropped into /var/spool/sh (for tools outside the game)
+
+[Service]
+ExecStart=spoold
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
