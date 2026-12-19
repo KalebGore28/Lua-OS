@@ -601,12 +601,16 @@ function circuits.readGenerator(g)
         -- burner saves its fuel then).
         state = "standing by"
     end
-    local now = computer.millis()
+    now = computer.millis()
+    -- A pause, a blown fuse and running again after a pause show at once;
+    -- other changes once they have held for STEADY_MS (a burner between
+    -- two loads of fuel doesn't flicker out of fuel).
+    local quick = state == "paused" or state == "fuse blown" or (state == "working" and g.state == "paused")
     if state ~= g.state then
         if g.pending ~= state then
             g.pending, g.pendingAt = state, now
         end
-        if g.state == nil or now - g.pendingAt >= circuits.STEADY_MS then
+        if g.state == nil or quick or now - g.pendingAt >= circuits.STEADY_MS then
             local first = g.state == nil
             g.state, g.pending = state, nil
             if not first then
