@@ -50,15 +50,16 @@ local function uptime(ms)
     return text
 end
 
---- The computer's memory: used and capacity in bytes (capacity nil if unknown).
+--- The computer's memory: used and capacity in bytes, each nil if unknown.
+--- FicsIt-Networks 1.3.0's getMemory reports 0 used (it doesn't keep that
+--- up to date) and has no collectgarbage, so 0 means "not known".
 local function memory()
-    local ok, used, capacity = pcall(function()
-        return computer.getMemory()
-    end)
-    if ok and tonumber(used) then
-        return tonumber(used), tonumber(capacity)
+    local ok, used, capacity = pcall(computer.getMemory)
+    used, capacity = ok and tonumber(used) or nil, ok and tonumber(capacity) or nil
+    if (not used or used == 0) and collectgarbage then
+        used = math.floor(collectgarbage("count") * 1024)
     end
-    return math.floor(collectgarbage("count") * 1024), nil
+    return used ~= 0 and used or nil, capacity
 end
 
 local function state(entry)
@@ -132,10 +133,12 @@ function top.run(opts, shell)
             c.running, c.sleeping, c.stopped, 0)}
         lines[#lines + 1] = {("%%Cpu(s): %5.1f us, %5.1f id"):format(data.used, 100 - data.used)}
         local used, capacity = memory()
-        if capacity and capacity > 0 then
+        if capacity and capacity > 0 and used then
             lines[#lines + 1] = {("KiB Mem : %8.1f total, %8.1f free, %8.1f used"):format(capacity / 1024,
                 (capacity - used) / 1024, used / 1024)}
-        else
+        elseif capacity and capacity > 0 then
+            lines[#lines + 1] = {("KiB Mem : %8.1f total (the game doesn't say how much is used)"):format(capacity / 1024)}
+        elseif used then
             lines[#lines + 1] = {("KiB Mem : %8.1f used (Lua)"):format(used / 1024)}
         end
         lines[#lines + 1] = {""} -- the prompt and message line
