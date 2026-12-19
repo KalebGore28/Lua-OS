@@ -278,6 +278,8 @@ function devices.scan(self, force)
     end
     last_scan = now
 
+    local perf = require("perf")
+    local listed = perf.on and computer.millis()
     -- Everything present now, each with the first driver that matches it.
     local present = {}
     local unlisted = {} -- buses that could not be listed: their devices stay
@@ -296,6 +298,9 @@ function devices.scan(self, force)
         end
     end
 
+    if listed then
+        perf.add("devices: finding hardware", computer.millis() - listed)
+    end
     for i = #self.list, 1, -1 do
         if not unlisted[self.list[i].bus] and not indexOf(present, self.list[i].object) then
             detach(self, i)
@@ -310,9 +315,13 @@ function devices.scan(self, force)
     -- Drivers that do some work regularly (like routing items).
     for _, dev in ipairs(self.list) do
         if dev.driver and dev.driver.tick then
+            local started = perf.on and computer.millis()
             local ok, err = xpcall(dev.driver.tick, function(e)
                 return debug.traceback(tostring(e), 2)
             end, dev)
+            if started then
+                perf.add("devices: " .. dev.driver.name .. " ticks", computer.millis() - started)
+            end
             if not ok then
                 -- Logged with where it happened the first time; the same
                 -- error again is only counted, so the log isn't flooded.

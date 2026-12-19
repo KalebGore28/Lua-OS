@@ -12,6 +12,7 @@ local services = require("services")
 -- Process Lib
 local processLib = require("process")
 local log = require("log")
+local perf = require("perf")
 
 -- PID 1 in the process table. Like Linux's init it ignores signals it has
 -- no use for, so kill 1 does nothing. Its CPU time is the main loop's own
@@ -59,7 +60,10 @@ local function main_loop()
         processLib.leave()
         repeat
             local wait = (next_tick - computer.millis()) / 1000
-            eventLib:handleEvent(wait > 0 and wait or 0)
+            local spent = eventLib:handleEvent(wait > 0 and wait or 0)
+            if spent and perf.on then
+                perf.add("events", spent)
+            end
         until computer.millis() >= next_tick
         processLib.enter(init)
         next_tick = next_tick + TICK_MS
@@ -68,12 +72,13 @@ local function main_loop()
             next_tick = computer.millis() + TICK_MS
         end
 
-        devices:scan()
-        processLib:handle(processes)
-        services:tick() -- background services (see lib/services.lua)
-        socketLib:tick() -- TCP timers, and segments to this computer
-        gpuLib:buffer_flush()
-        log.flush()
+        -- Each step's time goes to perf when it is on (perf stat).
+        perf.time("devices", devices.scan, devices)
+        perf.time("processes", processLib.handle, processLib, processes)
+        perf.time("services", services.tick, services) -- background services (see lib/services.lua)
+        perf.time("sockets", socketLib.tick, socketLib) -- TCP timers, and segments to this computer
+        perf.time("screen", gpuLib.buffer_flush, gpuLib)
+        perf.time("log", log.flush)
         powerLib:tick() -- a shutdown or reboot that is due
     end
 end

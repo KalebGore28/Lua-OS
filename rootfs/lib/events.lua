@@ -42,6 +42,7 @@ local eventsLib = {
 }
 
 -- Local Functions --
+local perf = require("perf")
 local listen, ignore, pull, insert, remove = event.listen, event.ignore, event.pull, table.insert, table.remove
 ---------------------
 
@@ -119,6 +120,9 @@ function eventsLib.handleEvent(self, timeout)
         -- The device's driver sees it first (like an interrupt handler),
         -- then any process that subscribed to the device.
         local by_driver = devices:handleEvent(name, sender, table.unpack(args, 1, args.n))
+        if perf.on then
+            perf.add("events: " .. name, computer.millis() - started)
+        end
         local by_process = deliver(self, name, sender, table.unpack(args, 1, args.n))
         handled = by_driver or by_process
     end
