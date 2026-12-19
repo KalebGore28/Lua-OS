@@ -498,7 +498,7 @@ function circuits.generatorName(dev)
     return GENERATORS[dev.type or ""] or circuits.poleName(dev)
 end
 
--- An inventory's items: {name, count, max, form, energy}, empty slots left
+-- An inventory's items: {name, count, max, form}, empty slots left
 -- out.
 local function stacks(inv)
     local found = {}
@@ -510,11 +510,24 @@ local function stacks(inv)
         local count = s ~= nil and read(s, "count") or 0
         if itype ~= nil and type(count) == "number" and count > 0 then
             insert(found, {name = tostring(read(itype, "name") or "?"), count = count, max = read(itype, "max"),
-                           form = read(itype, "form"), energy = read(itype, "energy")})
+                           form = read(itype, "form")})
         end
     end
     return found
 end
+
+-- What each fuel gives, in MJ an item (a fluid: MJ a cubic metre), as the
+-- game's own descriptors have it. FicsIt-Networks 1.3.0 can't say: its
+-- ItemType.energy returns the item's form (1 solid, 2 fluid) instead.
+-- A fuel missing here gets no "lasts" rather than a wrong one.
+local FUEL_MJ = {
+    ["Leaves"] = 15, ["Wood"] = 100, ["Mycelia"] = 20, ["Biomass"] = 180, ["Solid Biofuel"] = 450,
+    ["Packaged Liquid Biofuel"] = 750, ["Coal"] = 300, ["Compacted Coal"] = 630, ["Petroleum Coke"] = 180,
+    ["Packaged Fuel"] = 750, ["Packaged Turbofuel"] = 2000, ["Fuel"] = 750, ["Liquid Biofuel"] = 750,
+    ["Turbofuel"] = 2000, ["Rocket Fuel"] = 3600, ["Ionized Fuel"] = 5000, ["Uranium Fuel Rod"] = 750000,
+    ["Plutonium Fuel Rod"] = 1500000, ["Ficsonium Fuel Rod"] = 150000
+}
+circuits.FUEL_MJ = FUEL_MJ
 
 -- How long a change this computer asked for still counts as its own.
 local GENERATOR_OWN_MS = 5000
@@ -549,15 +562,18 @@ function circuits.readGenerator(g)
             end
         end
     end
-    -- How long the fuel in it lasts at what it makes now (energy is in MJ an
-    -- item, or a litre of a fluid; MW is MJ a second).
-    local energy = 0
+    -- How long the fuel in it lasts at what it makes now (MW is MJ a second;
+    -- a fluid's count is in litres).
+    local energy, known = 0, #g.fuel > 0
     for _, it in ipairs(g.fuel) do
-        if type(it.energy) == "number" then
-            energy = energy + it.energy * it.count
+        local mj = FUEL_MJ[it.name]
+        if mj then
+            energy = energy + mj * ((it.form == 2 or it.form == 3) and it.count / 1000 or it.count)
+        else
+            known = false
         end
     end
-    g.lasts = g.made and g.made > 0.01 and energy > 0 and energy / g.made or nil
+    g.lasts = known and g.made and g.made > 0.01 and energy > 0 and energy / g.made or nil
     local t = g.dev.type or ""
     local state
     if g.standby then
