@@ -4,9 +4,12 @@
 -- travel over the network.
 --
 -- How updates work (see bin/luaos-update.lua):
---   1. The client broadcasts "discover" on UDP port PORT. Every computer
---      running the luaos-updated service answers on REPLY_PORT with its
---      BUILD_ID (from /etc/os-release), version and hostname.
+--   1. The client scans the network (lib/network.lua): every computer
+--      answers with its BUILD_ID (from /etc/os-release), version and the
+--      ports it listens on. Those listening on PORT share updates.
+--      (Computers from before build 63 asked with a UDP "discover" on PORT
+--      instead; luaos-updated still answers that on REPLY_PORT, so they can
+--      update.)
 --   2. The client picks the highest build and connects over TCP to PORT:
 --        MANIFEST            -> MANIFEST <build> <version> <count>
 --                               <size> <path>   (count lines)
@@ -33,10 +36,9 @@ local files = require("files")
 
 local update = {
     PORT = 873, -- TCP transfers and UDP discovery (rsync's port)
-    REPLY_PORT = 874, -- UDP: offers come back here
-    DISCOVER_SECONDS = 2, -- how long to wait for offers
+    REPLY_PORT = 874, -- UDP: offers to computers from before build 63 go here
     TIMEOUT_SECONDS = 15, -- for a transfer that stops
-    PROTOCOL = 1,
+    PROTOCOL = 1, -- sent in the old UDP offer; a new protocol would take a new port
     SYSTEM = {"/bin", "/boot", "/etc", "/lib", "/usr"},
     CACHE = "/var/cache/luaos-update",
     DB = "/var/lib/luaos/files", -- the system files that were installed, one path per line
@@ -279,42 +281,27 @@ function update.reader(conn, shell)
     return r
 end
 
---- Asks the network who shares updates. A list of offers:
---- {address, build, version, host}, highest build first.
+--- Asks the network who shares updates: a scan (lib/network.lua) finds the
+--- computers listening on PORT. A list of offers: {address, card, build,
+--- version, host}, highest build first.
 function update.discover(shell)
-    local socket = require("socket")
-    local udp, err = socket.udp(update.REPLY_PORT)
-    if not udp then
-        return nil, "cannot use UDP port " .. update.REPLY_PORT .. ": " .. tostring(err)
+    local network = require("network")
+    local found, err = network:scan(shell.tick)
+    if not found then
+        return nil, err
     end
-    local ok, send_err = udp:sendto(nil, update.PORT, "luaos-update", "discover")
-    if not ok then
-        udp:close()
-        return nil, send_err
-    end
-    local offers, seen = {}, {}
-    local deadline = computer.millis() + update.DISCOVER_SECONDS * 1000
-    while computer.millis() < deadline do
-        local message = udp:receive()
-        while message do
-            if message[1] == "luaos-update" and message[2] == "offer" and not seen[message.from] then
-                seen[message.from] = true
-                offers[#offers + 1] = {
-                    address = message.from,
-                    protocol = tonumber(message[3]),
-                    build = tonumber(message[4]) or 0,
-                    version = tostring(message[5]),
-                    host = tostring(message[6])
-                }
-            end
-            message = udp:receive()
-        end
-        if not shell.tick() then
-            udp:close()
-            return nil, "interrupted"
+    local offers = {}
+    for _, entry in ipairs(found) do
+        if network.serves(entry, update.PORT) then
+            offers[#offers + 1] = {
+                address = entry.address,
+                card = entry.card,
+                build = entry.build or 0,
+                version = entry.version or "-",
+                host = entry.name
+            }
         end
     end
-    udp:close()
     table.sort(offers, function(a, b)
         return a.build > b.build
     end)

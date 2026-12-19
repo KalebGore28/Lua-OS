@@ -153,7 +153,9 @@ local function serve(shell)
     end
 
     while true do
-        -- Discovery: answer who asks.
+        -- Computers from before build 63 look for updates with a UDP
+        -- "discover"; newer ones scan the network, which finds the TCP
+        -- listener below.
         local message = udp:receive()
         while message do
             if message[1] == "luaos-update" and message[2] == "discover" then
@@ -248,9 +250,6 @@ local function run(opts, shell)
             shell.print(("This computer: build %d (%s). %s"):format(my_build, mine.VERSION_ID or "-",
                 source.build > my_build and ("Build " .. source.build .. " is available.") or "Up to date."))
             return command.OK
-        end
-        if source.protocol ~= update.PROTOCOL then
-            return fail(source.host .. " uses a different update protocol (" .. tostring(source.protocol) .. ")")
         end
         if source.build <= my_build and not opts.force then
             shell.print((":: Lua-OS is up to date (build %d%s)."):format(my_build, source.build < my_build and

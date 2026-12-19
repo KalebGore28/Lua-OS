@@ -555,9 +555,12 @@ end
 services.PRESET_DIR = "/lib/systemd/system-preset"
 services.PRESETS_DONE = "/var/lib/luaos/presets-applied"
 
+--- A file's lines, without line endings. Any "\r" before "\n" is dropped:
+--- builds before 64 wrote PRESETS_DONE in text mode, which FIN (on Windows)
+--- turns into "\r\n", one more "\r" each time it was rewritten.
 local function readLines(path)
     local lines = {}
-    for line in ((files.read(path) or "") .. "\n"):gmatch("(.-)\n") do
+    for line in ((files.read(path) or "") .. "\n"):gmatch("(.-)\r*\n") do
         insert(lines, line)
     end
     return lines
@@ -606,7 +609,8 @@ function services.applyPresets(self)
                 files.mkdir(dir)
             end
         end
-        local ok, f = pcall(filesystem.open, services.PRESETS_DONE, "w")
+        -- Binary mode: text mode would write "\r\n" (see readLines).
+        local ok, f = pcall(filesystem.open, services.PRESETS_DONE, "wb")
         if ok and f then
             f:write(concat(all, "\n") .. "\n")
             f:close()

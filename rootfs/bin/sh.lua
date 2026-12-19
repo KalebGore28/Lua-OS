@@ -419,6 +419,77 @@ return function(process, api)
         return names
     end
 
+    -- How each command's words complete (Tab), set with `complete` like
+    -- bash: "directory", "file" or "hostname". A command's setting is read
+    -- the first time Tab is pressed for it, from its file in
+    -- COMPLETIONS_DIR (as bash-completion does), so a package that ships
+    -- /usr/share/bash-completion/completions/NAME with, say,
+    -- "complete -A hostname NAME" gets host names completed.
+    local COMPLETIONS_DIR = "/usr/share/bash-completion/completions"
+    local completions = {cd = "directory"}
+    local completions_read = {} -- commands whose file was looked for
+    local COMPLETE_ACTIONS = {directory = true, file = true, hostname = true}
+    local completionFor -- below, with Tab completion
+
+    function builtins.complete(args)
+        local action, remove_, print_, names = nil, false, false, {}
+        local i = 1
+        while i <= #args do
+            local arg = args[i]
+            if arg == "-A" then
+                action = args[i + 1]
+                i = i + 1
+                if not COMPLETE_ACTIONS[action or ""] then
+                    shell.eprint("sh: complete: " .. tostring(action) .. ": invalid action name")
+                    return 2
+                end
+            elseif arg == "-d" then
+                action = "directory"
+            elseif arg == "-f" then
+                action = "file"
+            elseif arg == "-r" then
+                remove_ = true
+            elseif arg == "-p" then
+                print_ = true
+            elseif arg:sub(1, 1) == "-" then
+                shell.eprint("sh: complete: " .. arg .. ": invalid option")
+                shell.eprint("complete: usage: complete [-dfpr] [-A ACTION] [NAME ...]")
+                return 2
+            else
+                insert(names, arg)
+            end
+            i = i + 1
+        end
+        if remove_ or action then
+            for _, name in ipairs(names) do
+                completions[name] = not remove_ and action or false
+                completions_read[name] = true
+            end
+            return 0
+        end
+        -- -p, or nothing: print the settings, as commands that set them.
+        local shown = #names > 0 and names or {}
+        if #names == 0 then
+            for name, how in pairs(completions) do
+                if how then
+                    insert(shown, name)
+                end
+            end
+            table.sort(shown)
+        end
+        local status = 0
+        for _, name in ipairs(shown) do
+            local how = #names > 0 and completionFor(name) or completions[name]
+            if how then
+                shell.print(("complete -A %s %s"):format(how, name))
+            else
+                shell.eprint("sh: complete: " .. name .. ": no completion specification")
+                status = 1
+            end
+        end
+        return status
+    end
+
     function builtins.help()
         shell.print("Commands: " .. concat(commandNames(), "  "))
         shell.print("Run 'command --help' to see how to use one.")
@@ -1379,8 +1450,25 @@ return function(process, api)
     --   - several matches fill in what they share; a second Tab lists them
     --   - names starting with "." show only once a "." is typed
     --   - cd completes folders only, like bash-completion
+    --   - a command set to hostname (see builtins.complete) completes the
+    --     names of computers on the network (ssh, nc, ping)
 
-    local COMPLETE_FOLDERS_ONLY = {cd = true}
+    --- How `name`'s words complete: "directory", "file", "hostname" or nil.
+    completionFor = function(name)
+        name = name:match("([^/]+)$") or name
+        name = name:gsub("%.lua$", "")
+        if not completions_read[name] then
+            completions_read[name] = true
+            local file = COMPLETIONS_DIR .. "/" .. name
+            if filesystem.isFile(file) then
+                -- Reading it isn't a command the user ran: keep $?.
+                local status, question = ctx.status, shell.env["?"]
+                runSource(". " .. exec.quote(file))
+                ctx.status, shell.env["?"] = status, question
+            end
+        end
+        return completions[name] or nil
+    end
 
     --- Splits the input into the text before the word being completed and
     --- the word. A backslash-escaped space belongs to the word.
@@ -1424,7 +1512,16 @@ return function(process, api)
             return found
         end
 
-        local folders_only = COMPLETE_FOLDERS_ONLY[before:match("^%s*(%S+)") or ""]
+        local how = completionFor(before:match("^%s*(%S+)") or "")
+        if how == "hostname" and not raw:match("^[/.~]") then
+            for _, name in ipairs(require("network"):names()) do
+                if name:sub(1, #raw) == raw then
+                    insert(found, {word = name, show = name})
+                end
+            end
+            return found
+        end
+        local folders_only = how == "directory"
         local dir_part, base = raw:match("^(.*/)([^/]*)$")
         if not dir_part then
             dir_part, base = "", raw

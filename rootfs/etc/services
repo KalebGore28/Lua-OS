@@ -1,0 +1,7 @@
+# /etc/services: names for network ports, as on Linux. arp-scan shows the
+# ports a computer listens on by these names.
+#
+#   NAME          PORT/PROTOCOL   [ALIASES...]   # what uses it
+ssh             22/tcp                          # sshd (bin/sshd.lua)
+http            80/tcp
+luaos-update    873/tcp         rsync           # luaos-updated: updates and packages

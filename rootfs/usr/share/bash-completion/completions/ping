@@ -1,0 +1,2 @@
+# Tab completes the names of computers on the network (see complete -p).
+complete -A hostname ping

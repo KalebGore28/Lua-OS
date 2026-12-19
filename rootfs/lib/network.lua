@@ -29,13 +29,26 @@ local millis = computer.millis
 --                                      broadcast at boot to announce a computer
 --       "echo-request", ID, SEQ        ping; answered with an echo-reply
 --       "echo-reply", ID, SEQ
+--       "who-is-there", ID, SENDER_NAME
+--                                      broadcast: every computer answers
+--                                      (scan(); sent at boot too)
+--       "here", ID, NAME, VERSION, BUILD, PORTS
+--                                      the answer: its Lua-OS version and
+--                                      build, and the TCP ports it listens
+--                                      on ("22 873"), named in /etc/services
 --   - Port TCP_PORT (6) carries TCP, handled by lib/socket.lua; any other
 --     port is a program's UDP socket.
 --   - What is learned is kept in self.neighbours (see `ip neigh`).
 --   - /etc/hosts can name addresses by hand: "ADDRESS NAME [ALIASES...]".
 --
 -- self.netcards: {dev, object, nick, sockets = {[port] = {process = process}}}
--- self.neighbours: {name, address, card, updated}, newest first
+-- self.neighbours: {name, address, card, updated}, newest first; computers
+-- that answered a scan also have version, build and ports (a list).
+--
+-- Programs that talk to other computers find them here, not with their own
+-- broadcasts: resolve() for one name, scan() for every computer (and what it
+-- serves), names() for completion. A server needs nothing more than to
+-- listen on its port: scans report it.
 
 -- The ports Lua-OS's own traffic uses, numbered like IP protocols: 1 (ICMP)
 -- for name lookups and ping, 6 for TCP (lib/socket.lua).
@@ -43,11 +56,15 @@ networkLib.PORT = 1
 networkLib.TCP_PORT = 6
 -- A neighbour not heard from for this long is shown as STALE.
 networkLib.REACHABLE_MS = 30000
+-- How long a scan waits for answers.
+networkLib.SCAN_MS = 1000
 
 -- Replies to pings, by "ID:SEQ": the computer.millis() they arrived at.
 local replies = {}
 -- The last ping ID handed out.
 local last_id = 0
+-- Scans waiting for answers, by ID: {[address] = neighbour entry}.
+local scans = {}
 
 --- True if `name` can be a host name (see lib/hostname.lua).
 networkLib.validName = hostnameLib.valid
@@ -129,7 +146,12 @@ function networkLib.addCard(self, dev)
         card.nick = concat({dev.name, ": ", computer.getInstance().hash})
     end)
     log.status("OK", "net", "Found Network Card ", dev.name)
+    -- Tell the network this computer is here and learn who else is: every
+    -- computer learns this one's name from the question, and answers.
+    -- (is-at is for computers from before build 63, which don't know
+    -- who-is-there.)
     pcall(card.broadcast, card, self.PORT, "is-at", self:hostname())
+    pcall(card.broadcast, card, self.PORT, "who-is-there", self:newId(), self:hostname())
 end
 
 --- Driver API: a network card is gone.
@@ -170,8 +192,9 @@ function networkLib.neighbour(self, name)
     return nil
 end
 
---- Remembers that `name` is at `address`, reached through `card`.
-local function learn(self, name, address, card)
+--- Remembers that `name` is at `address`, reached through `card`. `info`
+--- ({version, build, ports}, from a scan answer) is kept until the next one.
+local function learn(self, name, address, card, info)
     if not self.validName(name) then
         return
     end
@@ -182,6 +205,7 @@ local function learn(self, name, address, card)
     local n = self:neighbour(name)
     if n and n.address ~= address then
         log.warn("net", name, " moved from ", n.address, " to ", address)
+        n = nil
     end
     -- One entry per name and one per card: a renamed computer loses its old
     -- name.
@@ -191,7 +215,43 @@ local function learn(self, name, address, card)
             remove(self.neighbours, i)
         end
     end
-    insert(self.neighbours, 1, {name = name, address = address, card = card, updated = millis()})
+    local entry = {name = name, address = address, card = card, updated = millis()}
+    info = info or n
+    if info then
+        entry.version, entry.build, entry.ports = info.version, info.build, info.ports
+    end
+    insert(self.neighbours, 1, entry)
+    return entry
+end
+
+--- The TCP ports this computer listens on, as "22 873".
+local function listeningPorts()
+    local ok, socket = pcall(require, "socket")
+    local ports = {}
+    if ok then
+        for port in pairs(socket.listeners) do
+            insert(ports, port)
+        end
+    end
+    table.sort(ports)
+    return concat(ports, " ")
+end
+
+--- "22 873" as {22, 873}.
+local function parsePorts(text)
+    local ports = {}
+    for word in tostring(text or ""):gmatch("%d+") do
+        insert(ports, tonumber(word))
+    end
+    return ports
+end
+
+--- Answers a who-is-there from `from`.
+local function answerScan(self, card, from, id)
+    local ok, release = pcall(require, "release")
+    local info = ok and release.read("/") or {}
+    pcall(card.object.send, card.object, from, self.PORT, "here", id, self:hostname(),
+        tostring(info.VERSION_ID or "-"), tonumber(info.BUILD_ID) or 0, listeningPorts())
 end
 
 --- Forgets every neighbour (`ip neigh flush`).
@@ -241,6 +301,24 @@ function networkLib.receive(self, dev, from, port, ...)
         if type(a) == "string" then
             learn(self, a, from, card)
         end
+    elseif kind == "who-is-there" then
+        if type(b) == "string" then
+            learn(self, b, from, card)
+        end
+        answerScan(self, card, from, a)
+    elseif kind == "here" then
+        local version, build, ports = select(4, ...)
+        if type(b) == "string" then
+            local entry = learn(self, b, from, card, {
+                version = tostring(version or "-"),
+                build = tonumber(build) or 0,
+                ports = parsePorts(ports)
+            })
+            local scan = scans[a]
+            if entry and scan then
+                scan[from] = entry
+            end
+        end
     elseif kind == "echo-request" then
         pcall(card.object.send, card.object, from, self.PORT, "echo-reply", a, b)
     elseif kind == "echo-reply" then
@@ -252,6 +330,93 @@ end
 --- for it with self:neighbour(name).
 function networkLib.query(self, name)
     broadcastAll(self, "who-has", name, self:hostname())
+end
+
+--- Asks every computer on the network who is there, waiting `ms` (SCAN_MS
+--- by default) with `tick` (false to stop: Ctrl+C). Only `card` is used if
+--- given. Returns the computers that answered, sorted by name:
+--- {name, address, card, version, build, ports = {22, ...}}, or nil and
+--- "interrupted". Every answer is also learned (see `ip neigh`).
+function networkLib.scan(self, tick, ms, card)
+    local id = self:newId()
+    local found = {}
+    scans[id] = found
+    local cards = card and {card} or self.netcards
+    for _, c in ipairs(cards) do
+        local ok, err = pcall(c.object.broadcast, c.object, self.PORT, "who-is-there", id, self:hostname())
+        if not ok then
+            log.warn("net", "Could not broadcast on ", c.dev.name, ": ", err)
+        end
+    end
+    local started = millis()
+    local stopped = false
+    while millis() - started < (ms or self.SCAN_MS) do
+        if not tick() then
+            stopped = true
+            break
+        end
+    end
+    scans[id] = nil
+    if stopped then
+        return nil, "interrupted"
+    end
+    local list = {}
+    for _, entry in pairs(found) do
+        insert(list, entry)
+    end
+    table.sort(list, function(x, y)
+        return x.name:lower() < y.name:lower()
+    end)
+    return list
+end
+
+--- True if the scanned computer `entry` listens on TCP `port`.
+function networkLib.serves(entry, port)
+    for _, p in ipairs(entry.ports or {}) do
+        if p == port then
+            return true
+        end
+    end
+    return false
+end
+
+--- Every host name this computer knows, sorted: localhost, its own, the
+--- ones /etc/hosts gives and the computers it has found (for completion).
+function networkLib.names(self)
+    local seen, list = {}, {}
+    local function add(name)
+        if name and not seen[name:lower()] then
+            seen[name:lower()] = true
+            insert(list, name)
+        end
+    end
+    add("localhost")
+    add(self:hostname())
+    for line in (readFile("/etc/hosts") or ""):gmatch("[^\n]+") do
+        local first = true
+        for word in line:gsub("#.*", ""):gmatch("%S+") do
+            if not first then
+                add(word)
+            end
+            first = false
+        end
+    end
+    for _, n in ipairs(self.neighbours) do
+        add(n.name)
+    end
+    table.sort(list)
+    return list
+end
+
+--- The name /etc/services gives TCP `port` (like "ssh" for 22), or nil.
+function networkLib.serviceName(port)
+    for line in (readFile("/etc/services") or ""):gmatch("[^\n]+") do
+        local name, number, proto = line:gsub("#.*", ""):match("^%s*(%S+)%s+(%d+)/(%a+)")
+        if name and tonumber(number) == port and proto == "tcp" then
+            return name
+        end
+    end
+    return nil
 end
 
 -- How long to wait for an answer to a name lookup, in seconds.
