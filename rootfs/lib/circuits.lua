@@ -78,26 +78,7 @@ local circuits = {
     events = {}
 }
 
-local function read(object, name)
-    local ok, value = pcall(function()
-        return object[name]
-    end)
-    if ok then
-        return value
-    end
-    return nil
-end
-
-local function call(object, name, ...)
-    local args = table.pack(...)
-    local ok, value = pcall(function()
-        return object[name](object, table.unpack(args, 1, args.n))
-    end)
-    if ok then
-        return value
-    end
-    return nil
-end
+local read, call = objects.read, objects.call
 circuits.read, circuits.call = read, call
 
 --- A real number, or nil for NaN and inf (FicsIt-Networks gives those for a

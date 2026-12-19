@@ -161,29 +161,8 @@ function machines.typeLabel(object)
     return NAMES[t] or (x and x.name) or (t:gsub("^Build_", ""):gsub("_C$", ""):gsub("Mk1$", ""):gsub("_", " "))
 end
 
-local function read(object, name)
-    local ok, value = pcall(function()
-        return object[name]
-    end)
-    if ok then
-        return value
-    end
-    return nil
-end
-machines.read = read
-
--- Calls object:name(...) with every argument given; the first result, or nil.
-local function call(object, name, ...)
-    local args = table.pack(...)
-    local ok, value = pcall(function()
-        return object[name](object, table.unpack(args, 1, args.n))
-    end)
-    if ok then
-        return value
-    end
-    return nil
-end
-machines.call = call
+local read, call = objects.read, objects.call
+machines.read, machines.call = read, call
 
 --- An item amount or stack as {name, count, max}: ItemAmount has amount
 --- and type, ItemStack has count and item.type. nil for an empty slot.

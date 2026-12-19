@@ -63,6 +63,37 @@ function objects.typeName(object)
     return text:match("<(.-)>") or text
 end
 
+-- Reading and calling into the game without a closure each time (a
+-- pcall(function() ... end) builds one, and table.pack/unpack two tables:
+-- several times the cost of the read itself on a FicsIt-Networks computer).
+local function index(object, name)
+    return object[name]
+end
+local function invoke(object, method, ...)
+    return object[method](object, ...)
+end
+local function results(ok, ...)
+    if ok then
+        return ...
+    end
+    return nil
+end
+
+--- object[name], or nil when it can't be read (false stays false).
+function objects.read(object, name)
+    local ok, value = pcall(index, object, name)
+    if ok then
+        return value
+    end
+    return nil
+end
+
+--- object:method(...) with every argument given (a call missing one can
+--- crash the game), and all its results; nil when the call failed.
+function objects.call(object, method, ...)
+    return results(pcall(invoke, object, method, ...))
+end
+
 --- The index of the entry in `list` whose `field` (default "object") is
 --- `object`, or nil.
 function objects.indexOf(list, object, field)

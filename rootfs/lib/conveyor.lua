@@ -181,16 +181,7 @@ end
 
 -- Calls into the building, always with every argument (a missing one
 -- crashes the game). nil if the call failed.
-local function call(object, method, ...)
-    local args = table.pack(...)
-    local ok, a = pcall(function()
-        return object[method](object, table.unpack(args, 1, args.n))
-    end)
-    if ok then
-        return a
-    end
-    return nil
-end
+local call = objects.call
 
 --- An item's name (from an Item struct), or nil for no item.
 function conveyor.itemName(item)

@@ -36,15 +36,7 @@ function scanners.vehicleName(vehicle)
     return name
 end
 
-local function read(object, name)
-    local ok, value = pcall(function()
-        return object[name]
-    end)
-    if ok then
-        return value
-    end
-    return nil
-end
+local read = objects.read
 
 --- What can be read about a vehicle: {name, selfDriving, hasFuel, speed
 --- (km/h), health (%)}; a field is nil when the vehicle can't say.

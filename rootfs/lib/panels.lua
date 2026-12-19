@@ -188,26 +188,7 @@ local function record(p, m, what, value, raw, quiet)
     end
 end
 
-local function call(object, method, ...)
-    local args = table.pack(...)
-    local ok, a, b = pcall(function()
-        return object[method](object, table.unpack(args, 1, args.n))
-    end)
-    if ok then
-        return a, b
-    end
-    return nil
-end
-
-local function read(object, name)
-    local ok, value = pcall(function()
-        return object[name]
-    end)
-    if ok then
-        return value -- false stays false
-    end
-    return nil
-end
+local read, call = objects.read, objects.call
 
 --- Where each module sits ("x,y", 0,0 bottom left), for a Large Control
 --- Panel. A vertical panel has several faces and isn't asked (its face
