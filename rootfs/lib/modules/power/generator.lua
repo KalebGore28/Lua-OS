@@ -5,14 +5,15 @@
 -- Factory, so they are matched by type. What one makes is on its power
 -- connection (dynProduction, maxDynProduction); lib/circuits.lua follows
 -- them, logs when one stops or starts, and the power command shows and sets
--- them.
+-- them. The Alien Power Augmenter is one too: it gives baseProduction (500
+-- MW) and boosts its whole circuit (PowerCircuit.productionBoost).
 local circuits = require("circuits")
 
 return {
     name = "generator",
     description = "Generators",
     match = {
-        {bus = "network", class = "Factory", kind = "Generator", label = "Generator", types = {"^Build_Generator"}}
+        {bus = "network", class = "Factory", kind = "Generator", label = "Generator", types = {"^Build_Generator", "^Build_AlienPowerBuilding_C$"}}
     },
     prefix = "gen",
     probe = function(dev)

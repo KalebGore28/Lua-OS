@@ -243,6 +243,10 @@ local function details(c, shell)
         end
         shell.print("  generators:    " .. concat(gens, ", "))
     end
+    if type(c.boostFraction) == "number" and c.boostFraction > 0 then
+        shell.print(("  boost:         +%s (%s) from Alien Power Augmenters"):format(percent(c.boostFraction),
+            mw(c.boost)))
+    end
     if #c.switches > 0 then
         local sws = {}
         for _, sw in ipairs(c.switches) do
@@ -498,6 +502,14 @@ local function generatorDetails(g, shell)
                     (g.lasts and (", lasts " .. (duration(g.lasts) or "?") .. " at this rate (more if it is fed)") or ""))
     if g.water then
         shell.print("  water:         " .. cubic(g.water))
+    end
+    if g.augmenter then
+        for _, c in ipairs(circuits.list) do
+            if c.number == g.circuit and type(c.boostFraction) == "number" then
+                shell.print(("  boost:         circuit %d gets +%s (%s), from every augmenter on it"):format(c.number,
+                    percent(c.boostFraction), mw(c.boost)))
+            end
+        end
     end
     local lo, hi = circuits.read(o, "minPotential"), circuits.read(o, "maxPotential")
     shell.print("  clock speed:   " .. percent(circuits.read(o, "potential")) ..

@@ -193,6 +193,9 @@ local function readStats(c)
     c.made, c.used = read(o, "production"), read(o, "consumption")
     c.capacity, c.max = read(o, "capacity"), read(o, "maxPowerConsumption")
     c.fuse = read(o, "isFuesed") == true
+    -- What Alien Power Augmenters add to it (in MW, and 0.3 for 30%).
+    c.boost, c.boostFraction = circuits.number(read(o, "productionBoost")), circuits.number(read(o,
+        "productionBoostPercent"))
     if read(o, "hasBatteries") == true then
         local b = c.batteries or {}
         b.store, b.capacity = read(o, "batteryStore"), read(o, "batteryCapacity")
@@ -469,11 +472,18 @@ local GENERATORS = {
     Build_GeneratorBiomass_Automated_C = "Biomass Burner", Build_GeneratorBiomass_C = "Biomass Burner",
     Build_GeneratorIntegratedBiomass_C = "Biomass Burner (HUB)", Build_GeneratorCoal_C = "Coal Generator",
     Build_GeneratorFuel_C = "Fuel Generator", Build_GeneratorNuclear_C = "Nuclear Power Plant",
-    Build_GeneratorGeoThermal_C = "Geothermal Generator"
+    Build_GeneratorGeoThermal_C = "Geothermal Generator", Build_AlienPowerBuilding_C = "Alien Power Augmenter"
 }
+-- The Alien Power Augmenter (seen in-game 2026-12-19): a Factory whose
+-- power connection gives baseProduction 500 MW (dynProduction stays 0) and
+-- boosts its whole circuit (PowerCircuit.productionBoost, 30% with Alien
+-- Power Matrix in it). It burns one matrix a cycle (cycleTime 12 s), works
+-- without one, and has no standby.
+local AUGMENTER = {Build_AlienPowerBuilding_C = true}
+circuits.AUGMENTER = AUGMENTER
 -- The ones that need water as well as fuel; and the one that needs neither.
 local NEEDS_WATER = {Build_GeneratorCoal_C = true, Build_GeneratorNuclear_C = true}
-local NO_FUEL = {Build_GeneratorGeoThermal_C = true}
+local NO_FUEL = {Build_GeneratorGeoThermal_C = true, Build_AlienPowerBuilding_C = true}
 
 --- "Coal Generator", or the type tidied up.
 function circuits.generatorName(dev)
@@ -530,12 +540,19 @@ function circuits.readGenerator(g)
     local info = pc ~= nil and call(pc, "getPower") or nil
     g.made = info ~= nil and circuits.number(read(info, "dynProduction")) or nil
     g.most = info ~= nil and circuits.number(read(info, "maxDynProduction")) or nil
+    g.augmenter = AUGMENTER[g.dev.type or ""] == true
+    if g.augmenter then
+        g.made = info ~= nil and circuits.number(read(info, "baseProduction")) or nil
+        g.most = g.made
+    end
     -- standby is read on the game's own thread, so each read waits for the
     -- next frame (see machines.STANDBY_MS): a generator that makes power
     -- isn't paused, and a still one is read again at most every
     -- STANDBY_MS, or at once after this computer paused or started it.
     local now = computer.millis()
-    if g.made and g.made > 0.01 then
+    if g.augmenter then
+        g.standby = false -- it has none
+    elseif g.made and g.made > 0.01 then
         g.standby, g.standbyAt = false, now
     elseif g.standbyStale or not g.standbyAt or now - g.standbyAt >= circuits.STANDBY_MS then
         g.standby, g.standbyAt, g.standbyStale = read(o, "standby") == true, now, nil
@@ -568,6 +585,14 @@ function circuits.readGenerator(g)
         end
     end
     g.lasts = known and g.made and g.made > 0.01 and energy > 0 and energy / g.made or nil
+    if g.augmenter then
+        -- One matrix a cycle.
+        local cycle, count = read(o, "cycleTime"), 0
+        for _, it in ipairs(g.fuel) do
+            count = count + it.count
+        end
+        g.lasts = type(cycle) == "number" and cycle > 0 and count > 0 and count * cycle or nil
+    end
     local t = g.dev.type or ""
     local state
     if g.standby then
@@ -635,6 +660,9 @@ end
 
 --- Pauses (standby) or runs a generator; true, or false and why.
 function circuits.setGeneratorStandby(self, g, on)
+    if g.augmenter then
+        return false, "an Alien Power Augmenter can't be paused (the game has no standby for it)"
+    end
     local ok, err = pcall(function()
         g.dev.object.standby = on == true
     end)
