@@ -506,6 +506,9 @@ local FUEL_MJ = {
     ["Leaves"] = 15, ["Wood"] = 100, ["Mycelia"] = 20, ["Biomass"] = 180, ["Solid Biofuel"] = 450,
     ["Packaged Liquid Biofuel"] = 750, ["Coal"] = 300, ["Compacted Coal"] = 630, ["Petroleum Coke"] = 180,
     ["Packaged Fuel"] = 750, ["Packaged Turbofuel"] = 2000, ["Fuel"] = 750, ["Liquid Biofuel"] = 750,
+    -- The packager's recipes: 2 m³ of Rocket Fuel make 1 package, 4 m³ of
+    -- Ionized Fuel 2 packages.
+    ["Packaged Rocket Fuel"] = 7200, ["Packaged Ionized Fuel"] = 10000,
     ["Turbofuel"] = 2000, ["Rocket Fuel"] = 3600, ["Ionized Fuel"] = 5000, ["Uranium Fuel Rod"] = 750000,
     ["Plutonium Fuel Rod"] = 1500000, ["Ficsonium Fuel Rod"] = 150000
 }
