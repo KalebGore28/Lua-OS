@@ -251,13 +251,19 @@ local function serviceApi(self, unit)
         return (unit.stopping or unit.signaled ~= nil) == true
     end
     api.pid = unit.pid
+    -- A sleeping service isn't resumed until it is due (services.tick), so
+    -- one that sleeps most of the time costs next to nothing; stopping or
+    -- signalling it wakes it at once.
     function api.sleep(seconds)
         local deadline = millis() + seconds * 1000
+        unit.wakeAt = deadline
         while millis() < deadline do
             if not api.tick() then
+                unit.wakeAt = nil
                 return false
             end
         end
+        unit.wakeAt = nil
         return true
     end
     function api.readLine()
@@ -488,7 +494,8 @@ function services.tick(self)
             self:journal(unit, "Scheduled restart job, restart counter is at " .. #unit.starts .. ".")
             self:start(unit.name)
         end
-        if unit.co and not unit.paused then
+        local asleep = unit.wakeAt and now < unit.wakeAt and not unit.stopping and not unit.signaled
+        if unit.co and not unit.paused and not asleep then
             local before = processLib.current
             processLib.current = unit.proc
             processLib.enter(unit.entry)

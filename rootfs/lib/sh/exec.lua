@@ -915,6 +915,8 @@ function nested.idle(ctx)
 end
 
 --- The shell API a command in a script gets.
+local SLEEP_PIECE_S = 0.25 -- the longest a command's sleep waits before looking for Ctrl+C
+
 local function stageApi(ctx, stage)
     local api = setmetatable({}, {__index = ctx.api})
     local out, err, input = stage.io.out, stage.io.err, stage.io.input
@@ -960,10 +962,18 @@ local function stageApi(ctx, stage)
         coroutine.yield()
         return not api.stopped()
     end
+    -- With nothing in the background to keep running, a command sleeps
+    -- through its caller's own sleep (a service's isn't resumed until it is
+    -- due), in pieces short enough to see Ctrl+C or a kill.
     function api.sleep(seconds)
         local deadline = computer.millis() + seconds * 1000
+        local base = ctx.api and ctx.api.sleep
         while computer.millis() < deadline do
-            if not api.tick() then
+            if base and #ctx.background == 0 then
+                if not base(math.min((deadline - computer.millis()) / 1000, SLEEP_PIECE_S)) or api.stopped() then
+                    return false
+                end
+            elseif not api.tick() then
                 return false
             end
         end

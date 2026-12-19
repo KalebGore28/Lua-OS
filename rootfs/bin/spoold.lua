@@ -127,10 +127,13 @@ local function jobApi(shell, out, cancelPath)
         coroutine.yield()
         return not api.stopped()
     end
+    -- Slept through the service's own sleep, which isn't resumed until it
+    -- is due, in pieces short enough to see a cancel.
     function api.sleep(seconds)
         local deadline = millis() + seconds * 1000
         while millis() < deadline do
-            if not api.tick() then
+            local left = (deadline - millis()) / 1000
+            if not shell.sleep(math.min(left, CANCEL_MS / 1000)) or api.stopped() then
                 return false
             end
         end
