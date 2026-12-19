@@ -11,6 +11,7 @@
 --   while machine 1 wait made; do echo "another plate"; done
 --   machine watch | while read line; do ...; done
 local machines = require("machines")
+local columns = require("columns")
 
 local insert, concat = table.insert, table.concat
 local OK, FAIL, USAGE, INTERRUPTED = 0, 1, 2, 130
@@ -165,12 +166,14 @@ local function madeText(m, times)
 end
 
 local function show(entries, shell)
-    shell.print(("%-3s %-18s %-22s %-24s %-6s %s"):format("#", "NAME", "MAKING", "STATE", "CLOCK", "DEVICE"))
+    local rows = {{"#", "NAME", "MAKING", "STATE", "CLOCK", "DEVICE"}}
     for _, e in ipairs(entries) do
         local m = e.m
         local making = m.extractor and (m.extractor.activator and "its well" or oreText(m)) or m.recipeName or "-"
-        shell.print(("%-3d %-18s %-22s %-24s %-6s %s"):format(e.number, e.name, making, stateText(m),
-            percent(read(m.object, "potential")), e.device))
+        insert(rows, {e.number, e.name, making, stateText(m), percent(read(m.object, "potential")), e.device})
+    end
+    for _, line in ipairs(columns.format(rows, {width = shell.width or 80, shrink = {2, 3, 4}})) do
+        shell.print(line)
     end
 end
 
