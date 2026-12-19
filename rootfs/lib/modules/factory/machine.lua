@@ -13,7 +13,8 @@ return {
     match = {
         {bus = "network", class = "Manufacturer", kind = "Machine", label = "Recipe machine"},
         {bus = "network", class = "Factory", kind = "Extractor", label = "Miner or extractor",
-         types = {"^Build_Miner", "^Build_WaterPump_C$", "^Build_OilPump_C$", "^Build_FrackingExtractor_C$"}}
+         types = {"^Build_Miner", "^Build_WaterPump_C$", "^Build_OilPump_C$", "^Build_FrackingExtractor_C$",
+                   "^Build_FrackingSmasher_C$"}}
     },
     prefix = "machine",
     probe = function(dev)

@@ -74,6 +74,19 @@
 --   - a Water Extractor has no belt connector: it fills its output slot in
 --     litres and a pipe takes it away; 2000 litres a cycle (120 m³ a minute
 --     at 100%, a 1 s cycle).
+--   - an Oil Extractor (2026-12-19, /root/probe-extractor.lua on lua-os-72cb)
+--     is the same: one pipe, Crude Oil in its output slot, a 0.4 s cycle at
+--     250% (2 s at 50%, 16 MW instead of 134). Taken as 2000 litres a cycle
+--     on a normal node (120 m³ a minute at 100%), so purity works as for
+--     miners. PipeConnection's getFluidDescriptor() gave an object with no
+--     name, and fluidBoxFlowThrough stayed 0 at the extractor's pipe.
+--     A pure node had a 0.2 s cycle at 250%: purity shortens the cycle, as
+--     for miners, and the draw stays the same.
+--   - a Resource Well Pressurizer (Build_FrackingSmasher_C, same day) has
+--     no output, pipe or belt, only its power shard slots; progress,
+--     productivity and cycleTime stay 0 while it runs. Standby and clock
+--     speed work (504 MW at 250%, 60 MW at 50%). So it counts as working
+--     whenever it isn't paused and has power (extractor.activator).
 --
 -- self.list: {dev, object, name (Constructor, ...), state (see STATES),
 --   made (cycles since boot, or items for an extractor), progress, events =
@@ -114,17 +127,20 @@ local NAMES = {
     Build_Converter_C = "Converter"
 }
 
--- Miners and extractors, by type: normal is the items a minute it makes at
--- 100% on a normal node (one item a cycle); perCycle is litres a cycle for
--- the ones that pump. kind is the word for it in the machine command.
+-- Miners and extractors, by type: normal is the items (or litres) a minute
+-- it makes at 100% on a normal node; perCycle is items (one, for miners)
+-- or litres a cycle. kind is the word for it in the machine command.
 local EXTRACTORS = {
     Build_MinerMk1_C = {name = "Miner Mk.1", kind = "miner", normal = 60, perCycle = 1},
     Build_MinerMk2_C = {name = "Miner Mk.2", kind = "miner", normal = 120, perCycle = 1},
     Build_MinerMk3_C = {name = "Miner Mk.3", kind = "miner", normal = 240, perCycle = 1},
     Build_WaterPump_C = {name = "Water Extractor", kind = "extractor", perCycle = 2000,
                          ore = {name = "Water", form = 2, max = 50000}},
-    Build_OilPump_C = {name = "Oil Extractor", kind = "extractor"},
-    Build_FrackingExtractor_C = {name = "Resource Well Extractor", kind = "extractor"}
+    Build_OilPump_C = {name = "Oil Extractor", kind = "extractor", perCycle = 2000, normal = 120000,
+                       ore = {name = "Crude Oil", form = 2, max = 50000}},
+    Build_FrackingExtractor_C = {name = "Well Extractor", kind = "extractor"},
+    -- It makes nothing itself: it drives the resource well's extractors.
+    Build_FrackingSmasher_C = {name = "Well Pressurizer", kind = "pressurizer", activator = true}
 }
 machines.EXTRACTORS = EXTRACTORS
 -- How close the rate must come to impure (x0.5), normal or pure (x2).
@@ -456,6 +472,10 @@ function machines.update(self, m)
     local state, detail
     if standby == true then
         state = "paused"
+    elseif m.extractor and m.extractor.activator then
+        -- Nothing moves to look at: it works if it has power.
+        state, detail = powerReason(m)
+        state = state or "working"
     elseif r == nil and not m.extractor then
         state = "no recipe"
     elseif moving then
@@ -525,7 +545,7 @@ function machines.add(self, dev)
     insert(self.list, m)
     pcall(event.listen, dev.object)
     self:update(m)
-    if m.extractor then
+    if m.extractor and not m.extractor.activator then
         m.purity = purityOf(m)
         self:learnOre(m)
     end
@@ -580,6 +600,9 @@ function machines.countItems(self, m, on)
     if not m.extractor then
         return false, "a recipe machine's cycles are counted already"
     end
+    if m.extractor.activator then
+        return false, "it makes nothing itself: the resource well's extractors do"
+    end
     if on then
         if #beltConnectors(m) == 0 then
             return false, "it has no belt to count items on (what it makes is worked out from its speed)"
@@ -611,6 +634,9 @@ end
 function machines.extractorMade(self, m, now)
     local dt = now - (m.madeAt or now)
     m.madeAt = now
+    if m.extractor.activator then
+        return
+    end
     if m.counting then
         m.made = m.made + (m.counted or 0)
         m.counted = 0

@@ -168,7 +168,7 @@ local function show(entries, shell)
     shell.print(("%-3s %-18s %-22s %-24s %-6s %s"):format("#", "NAME", "MAKING", "STATE", "CLOCK", "DEVICE"))
     for _, e in ipairs(entries) do
         local m = e.m
-        local making = m.extractor and oreText(m) or m.recipeName or "-"
+        local making = m.extractor and (m.extractor.activator and "its well" or oreText(m)) or m.recipeName or "-"
         shell.print(("%-3d %-18s %-22s %-24s %-6s %s"):format(e.number, e.name, making, stateText(m),
             percent(read(m.object, "potential")), e.device))
     end
@@ -179,7 +179,9 @@ local function details(e, shell)
     shell.print(("%s (machine %d, %s%s)"):format(e.name, e.number, e.device, e.nick and (", " .. m.name) or ""))
     local r = m.recipeInfo
     local cycle = read(o, "cycleTime")
-    if m.extractor then
+    if m.extractor and m.extractor.activator then
+        shell.print("  pressurizes:   its resource well, so the well's extractors pump (its clock speed sets how fast)")
+    elseif m.extractor then
         local fluid = m.ore and machines.isFluid(m.ore)
         shell.print("  " .. (fluid and "pumps:  " or "mines:  ") .. "       " .. (m.ore and m.ore.name or
             "not known yet (it shows once an item leaves it)") ..
@@ -195,7 +197,9 @@ local function details(e, shell)
             (type(cycle) == "number" and cycle > 0 and (", every %g s"):format(cycle) or "")) or "none"))
     end
     shell.print("  state:         " .. stateText(m))
-    if m.extractor then
+    if m.extractor and m.extractor.activator then
+        -- It makes nothing itself.
+    elseif m.extractor then
         local what = m.ore and m.ore.name or "items"
         local amount = m.ore and machines.isFluid(m.ore) and (("%g m³ "):format(math.floor(m.made / 100 + 0.5) / 10)) or
                            (grouped(m.made) .. " ")
@@ -245,13 +249,17 @@ local function details(e, shell)
     end
     shell.print("  power:         " .. text .. (has == false and ", none now" or ""))
     local productivity = read(o, "productivity")
-    if type(productivity) == "number" then
+    local activator = m.extractor and m.extractor.activator
+    -- A pressurizer's productivity stays 0 while it runs.
+    if type(productivity) == "number" and not activator then
         shell.print("  productivity:  " .. percent(productivity) .. " (the game's average)")
     end
     if not m.extractor then
         shell.print("  input:         " .. itemsText((machines.slots(machines.input(m)))))
     end
-    shell.print("  output:        " .. itemsText((machines.slots(machines.output(m)))))
+    if not activator then
+        shell.print("  output:        " .. itemsText((machines.slots(machines.output(m)))))
+    end
     -- Pipes, on the machines that take or make fluids.
     local pipes = call(o, "getPipeConnectors")
     if type(pipes) == "table" and #pipes > 0 then
@@ -413,7 +421,8 @@ end
 local function change(e, o)
     local m = e.m
     if m.extractor and (o.action == "recipe") then
-        return false, "a " .. (m.extractor.kind or "miner") .. " has no recipe: it takes what is under it"
+        return false, "a " .. (m.extractor.kind or "miner") .. " has no recipe" ..
+                   (m.extractor.activator and "" or ": it takes what is under it")
     end
     if o.action == "count" then
         local word = (o.rest[1] or "on"):lower()
@@ -546,8 +555,8 @@ return function(args, shell)
     if o.action == "recipes" then
         local filter = concat(o.rest, " "):lower()
         if o.which and #entries == 1 and entries[1].m.extractor then
-            shell.eprint("machine: a " .. (entries[1].m.extractor.kind or "miner") ..
-                             " has no recipes: it takes what is under it")
+            shell.eprint("machine: a " .. (entries[1].m.extractor.kind or "miner") .. " has no recipes" ..
+                             (entries[1].m.extractor.activator and "" or ": it takes what is under it"))
             return FAIL
         end
         local shown = {}
