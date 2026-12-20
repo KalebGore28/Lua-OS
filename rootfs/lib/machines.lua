@@ -101,6 +101,7 @@ local insert, remove = table.insert, table.remove
 
 local machines = {
     EVENTS = 100,
+    version = 0, -- counts up each time a machine is added or removed
     -- How long after standby goes off a still machine counts as starting,
     -- not idle or without power (ms).
     RESUME_GRACE = 5000,
@@ -544,6 +545,7 @@ function machines.add(self, dev)
         m.madeAt, m.madeShown = computer.millis(), 0
     end
     insert(self.list, m)
+    self.version = self.version + 1 -- the list changed (lib/circuits.lua groups machines by it)
     pcall(event.listen, dev.object)
     self:update(m)
     if m.extractor and not m.extractor.activator then
@@ -695,6 +697,7 @@ function machines.remove(self, dev)
                 require("devices"):removeChild(dev)
             end
             remove(self.list, i)
+            self.version = self.version + 1
             log.status("WARN", "machine", m.name, " ", dev.name, " was removed")
             return
         end

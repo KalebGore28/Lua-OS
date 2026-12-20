@@ -54,7 +54,7 @@
 --
 -- self.list: {number, key, object, made, used, capacity, max, fuse (true =
 --   blown), batteries = {store, capacity, fraction, input, full, empty} or
---   nil, poles = {dev...}, machines = {{m, draw}...}, cells = {battery...},
+--   nil, poles = {dev...}, machines = {{m, draw, ...}...} (each machine's m.power), cells = {battery...},
 --   switches = {switch...}, generators = {generator...}}
 -- self.batteries: {dev, store, capacity, fraction, status, full, empty}
 -- self.switches: {dev, on, priority (priority switches), tag, sides = {circuit
@@ -71,6 +71,7 @@ local circuits = {
     REFRESH_MS = 1000,
     STANDBY_MS = 5000, -- how often a still generator's standby is read again (see readGenerator)
     SWITCH_MS = 5000, -- how often a switch's isSwitchOn is read again (see readSwitch)
+    MACHINE_MS = 10000, -- how often each machine's circuit and draw are read again (see refresh)
     poles = {}, -- pole devices (from the driver)
     batteries = {}, -- batteries (from the driver): {dev, store, ...}
     switches = {}, -- power switches (from the driver): {dev, on, ...}
@@ -224,9 +225,11 @@ function circuits.refresh(self, force)
     end
     self.refreshed = now
     local found = {}
-    local function entryFor(circuit)
-        local okKey, key = pcall(tostring, circuit)
-        key = okKey and key or "?"
+    local function entryFor(circuit, key)
+        if key == nil then
+            local okKey, text = pcall(tostring, circuit)
+            key = okKey and text or "?"
+        end
         local c = findEntry(found, circuit, key)
         if not c then
             c = findEntry(self.list, circuit, key) or {key = key, object = circuit, new = true}
@@ -266,10 +269,86 @@ function circuits.refresh(self, force)
         circuits.readGenerator(g)
         visit(g.dev.object, "generator", g)
     end
+    -- Machines: which circuit each is on (and what it draws) takes six trips
+    -- into the game and seldom changes, and even going over every machine
+    -- in Lua costs (seen in-game: 9 ms a second for 26 machines, FicsIt
+    -- Lua being slow). So each machine keeps what was read (m.power), the
+    -- machines are kept grouped by circuit (self.machineGroups), and a
+    -- refresh only hands each circuit its group. A forced refresh reads
+    -- every machine again; otherwise a share of them is read each time, in
+    -- turn, so each is read every MACHINE_MS. The groups are made again
+    -- only when a machine is on another circuit than before, machines came
+    -- or went, or a switch changed (machinesStale).
     local okM, machines = pcall(require, "machines")
     if okM then
-        for _, m in ipairs(machines.list) do
-            visit(m.object, "machine", m)
+        local list = machines.list
+        local regroup = self.machinesStale or machines.version ~= self.machineVersion or self.machineGroups == nil
+        self.machinesStale = nil
+        local function readMachine(m)
+            local p = m.power
+            local circuit, info
+            if objects.valid(m.object) then
+                circuit, info = circuitOf(m.object)
+            end
+            if circuit == nil then
+                regroup = regroup or p ~= nil
+                m.power = nil
+                return
+            end
+            local okKey, key = pcall(tostring, circuit)
+            key = okKey and key or "?"
+            local draw = info and read(info, "targetConsumption") or nil
+            if p and p.key == key then
+                p.circuit, p.draw = circuit, draw
+            else
+                m.power = {m = m, circuit = circuit, key = key, draw = draw}
+                regroup = true
+            end
+        end
+        if force then
+            for _, m in ipairs(list) do
+                readMachine(m)
+            end
+        else
+            if regroup then
+                for _, m in ipairs(list) do
+                    if m.power == nil then
+                        readMachine(m) -- new, or lost its circuit: read it now
+                    end
+                end
+            end
+            local n = #list
+            if n > 0 then
+                local share = math.ceil(n * self.REFRESH_MS / circuits.MACHINE_MS)
+                local at = self.machineCursor or 0
+                for _ = 1, math.min(share, n) do
+                    at = at % n + 1
+                    readMachine(list[at])
+                end
+                self.machineCursor = at
+            end
+        end
+        if regroup then
+            -- In the order of the machines, so circuits get the same
+            -- numbers each boot.
+            local groups, byKey = {}, {}
+            for _, m in ipairs(list) do
+                local p = m.power
+                if p then
+                    local g = byKey[p.key]
+                    if not g then
+                        g = {key = p.key, machines = {}}
+                        byKey[p.key] = g
+                        insert(groups, g)
+                    end
+                    insert(g.machines, p)
+                end
+            end
+            self.machineGroups, self.machineVersion = groups, machines.version
+        end
+        for _, g in ipairs(self.machineGroups) do
+            local c = entryFor(g.machines[1].circuit, g.key)
+            c.machines = g.machines
         end
     end
     -- A switch has a connector on each side, each with its own circuit
@@ -773,6 +852,8 @@ function circuits.readSwitch(sw, force)
             log.info("power", circuits.switchName(sw), ": turned ", on and "on" or "off", ", not by this computer")
         end
         record(where, "switch", {value = on and "on" or "off", switch = sw})
+        -- Machines may be on another circuit now.
+        circuits.machinesStale = true
     end
     if sw.priority ~= nil and priority ~= nil and priority ~= sw.priority then
         log.info("power", circuits.switchName(sw), ": priority ", tostring(priority), " (was ",
