@@ -1,6 +1,8 @@
 -- lib/github.lua
 -- Lua-OS releases on GitHub, fetched over the Internet Card
--- (lib/internet.lua): what luaos-update --from github uses.
+-- (lib/internet.lua): what luaos-update --from github and pacman's github
+-- repository (pacman -S github/NAME) use. A release carries the packages
+-- too: the repository's rootfs/srv/pkg, as a computer would share them.
 --
 -- The repository is the one in /etc/os-release's HOME_URL
 -- (github.com/OWNER/REPO), so a fork's computers update from the fork.
@@ -193,6 +195,58 @@ function github.fetchAll(shell, repo, rel, entries, each)
         end
     end
     return true
+end
+
+--- The packages in release `rel` (its /srv/pkg): a list of {info (with
+--- info.size), files = {{path = where it is installed, size, entry = the
+--- manifest's entry}}}, sorted by name, or nil and why. Reads each
+--- PKGINFO (one request each); broken packages are left out.
+function github.packages(shell, repo, rel)
+    local pkg = require("pkg")
+    local byName, infos = {}, {}
+    for _, entry in ipairs(rel.files) do
+        local name, rest = entry.path:match("^/srv/pkg/([^/]+)(/.+)$")
+        if name then
+            local p = byName[name] or {name = name, files = {}}
+            byName[name] = p
+            if rest == "/PKGINFO" then
+                p.pkginfo = entry
+                insert(infos, entry)
+            else
+                insert(p.files, {path = rest, size = entry.size, entry = entry})
+            end
+        end
+    end
+    local texts = {}
+    local ok, err = github.fetchAll(shell, repo, rel, infos, function(entry, data)
+        texts[entry.path] = data
+        return true
+    end)
+    if not ok then
+        return nil, err
+    end
+    local list = {}
+    for name, p in pairs(byName) do
+        local info = p.pkginfo and pkg.parseInfo(texts[p.pkginfo.path])
+        local fine = info and info.name == name
+        if fine then
+            info.size = 0
+            for _, f in ipairs(p.files) do
+                fine = fine and pkg.allowedPath(f.path)
+                info.size = info.size + f.size
+            end
+        end
+        if fine then
+            table.sort(p.files, function(a, b)
+                return a.path < b.path
+            end)
+            insert(list, {info = info, files = p.files})
+        end
+    end
+    table.sort(list, function(a, b)
+        return a.info.name < b.info.name
+    end)
+    return list
 end
 
 return github

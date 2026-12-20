@@ -14,11 +14,17 @@
 -- --needed skips what is up to date, --noconfirm doesn't ask, and
 -- --overwrite GLOB lets a package replace files that aren't its own.
 -- The base system itself updates with luaos-update.
+--
+-- The github repository is the newest release on GitHub (lib/github.lua),
+-- with an Internet Card: pacman -S github/NAME, -Si github/NAME, -Sl
+-- github, -Syu github. It asks before it connects, every time
+-- (--noconfirm doesn't answer that). Everything else is the network's.
 local files = require("files")
 local network = require("network")
 local pkg = require("pkg")
 local regex = require("regex")
 local update = require("update")
+local github = require("github")
 
 local insert, concat = table.insert, table.concat
 local OK, FAIL, INTERRUPTED = 0, 1, 130
@@ -54,7 +60,12 @@ common:
 
 Packages come from /srv/pkg on computers running luaos-updated
 (systemctl enable --now luaos-updated). The base system updates with
-luaos-update.]]
+luaos-update.
+
+From GitHub, with an Internet Card (asks before connecting, every time):
+  pacman -S github/NAME     install from the newest release on GitHub
+  pacman -Si github/NAME    about one        pacman -Sl github   list them
+  pacman -Syu github        upgrade the packages from GitHub]]
 
 local SHORT = {S = true, R = true, Q = true, h = true, V = true, s = true, i = true, l = true, o = true, y = true,
                u = true, q = true, e = true, d = true}
@@ -163,6 +174,8 @@ end
 -- The network: which packages are shared, and where
 
 --- Asks one computer for its packages: a list of info, or nil and why.
+local githubDb -- below
+
 local function listPackages(offer, shell)
     local conn, err = update.connect(offer.address, shell)
     if not conn then
@@ -201,10 +214,45 @@ local function listPackages(offer, shell)
     return list
 end
 
+--- The github repository: the packages in the newest release on GitHub,
+--- name -> {info, source, files}, as syncDb gives them. Asks first; nil
+--- and "declined" if the answer was no.
+githubDb = function(shell)
+    local repo = github.repo(require("release").read("/") or {})
+    local yes = github.ask(shell, (":: Read the packages on github.com/%s? This connects to the internet."):format(repo))
+    if yes == nil then
+        return nil, "interrupted"
+    elseif not yes then
+        shell.print("Nothing was downloaded.")
+        return nil, "declined"
+    end
+    shell.print(":: Synchronizing package databases...")
+    local rel, err = github.latest(shell, repo)
+    local list
+    if rel then
+        list, err = github.packages(shell, repo, rel)
+    end
+    if not list then
+        if err ~= "interrupted" then
+            shell.eprint("error: github: " .. tostring(err))
+        end
+        return nil, err
+    end
+    local db, source = {}, {github = true, host = "github", repo = repo, rel = rel}
+    for _, p in ipairs(list) do
+        db[p.info.name] = {info = p.info, source = source, files = p.files}
+    end
+    shell.print((" %-16s %d packages (github.com/%s, build %d)"):format("github", #list, repo, rel.build))
+    return db, {}
+end
+
 --- Every shared package, the newest of each name: name -> {info, source},
 --- where source is an offer from update.discover or {here = true} for this
 --- computer's own /srv/pkg. Also returns the offers. Nil if there is none.
-local function syncDb(shell)
+local function syncDb(shell, o)
+    if o and o.github then
+        return githubDb(shell)
+    end
     shell.print(":: Synchronizing package databases...")
     local db = {}
     local function add(info, source)
@@ -390,6 +438,29 @@ local function download(source, entries, tick, shell)
     return true
 end
 
+--- Downloads the packages of `entries` from GitHub into the cache, filling
+--- each entry's list. Nil and why if it failed.
+local function downloadGithub(entries, tick, shell)
+    local source = entries[1].source
+    local wanted, byPath = {}, {}
+    for _, entry in ipairs(entries) do
+        shell.print((" %s downloading..."):format(pkg.fullName(entry.info)))
+        entry.list = {}
+        for _, f in ipairs(entry.files) do
+            local item = {path = f.path, size = f.size, from = pkg.CACHE .. "/" .. entry.info.name .. f.path}
+            insert(entry.list, item)
+            byPath[f.entry.path] = item
+            insert(wanted, f.entry)
+        end
+    end
+    return github.fetchAll(shell, source.repo, source.rel, wanted, function(e, data)
+        if not pkg.writeFile(byPath[e.path].from, data, tick) then
+            return nil, "interrupted"
+        end
+        return true
+    end)
+end
+
 --- Installs (or upgrades) the packages of `order`, after showing them and
 --- asking. Each entry: {info, source, reason, old}.
 local function transaction(order, o, shell)
@@ -419,10 +490,12 @@ local function transaction(order, o, shell)
         return FAIL
     end
     shell.print(":: Retrieving packages...")
-    local bySource, sources = {}, {}
+    local bySource, sources, fromGithub = {}, {}, {}
     for _, entry in ipairs(order) do
-        entry.host = entry.source.host
-        if entry.source.here then
+        entry.host = entry.source.github and ("github.com/" .. entry.source.repo) or entry.source.host
+        if entry.source.github then
+            insert(fromGithub, entry)
+        elseif entry.source.here then
             local list, err = pkg.repoFiles(entry.info.name, "/")
             if not list then
                 return fail(err)
@@ -442,6 +515,12 @@ local function transaction(order, o, shell)
     end
     for _, source in ipairs(sources) do
         local ok, err = download(source, bySource[source.address], tick, shell)
+        if not ok then
+            return fail(err)
+        end
+    end
+    if #fromGithub > 0 then
+        local ok, err = downloadGithub(fromGithub, tick, shell)
         if not ok then
             return fail(err)
         end
@@ -513,12 +592,31 @@ end
 -- -S
 
 local function syncOp(o, shell)
+    -- github/NAME (and a bare "github", for -Sl and -Syu): the GitHub
+    -- repository. The network's and GitHub's don't mix in one command.
+    local targets, plain = {}, false
+    for _, t in ipairs(o.targets) do
+        if t == "github" then
+            o.github = true
+        elseif t:match("^github/.") then
+            o.github = true
+            insert(targets, t:sub(8))
+        else
+            plain = true
+            insert(targets, t)
+        end
+    end
+    if o.github and plain then
+        shell.eprint("error: name every package github/NAME, or run the network's packages in another command")
+        return FAIL
+    end
+    o.targets = targets
     local installed = pkg.installed("/")
     -- Searching and listing.
     if o.f.s or o.f.l or o.f.i then
-        local db, err = syncDb(shell)
+        local db, err = syncDb(shell, o)
         if not db then
-            return err == "interrupted" and INTERRUPTED or FAIL
+            return err == "interrupted" and INTERRUPTED or (err == "declined" and OK or FAIL)
         end
         if o.f.i then
             local status = OK
@@ -582,9 +680,9 @@ local function syncOp(o, shell)
         shell.eprint("error: no targets specified (use -h for help)")
         return FAIL
     end
-    local db, offers = syncDb(shell)
+    local db, offers = syncDb(shell, o)
     if not db then
-        return offers == "interrupted" and INTERRUPTED or FAIL
+        return offers == "interrupted" and INTERRUPTED or (offers == "declined" and OK or FAIL)
     end
 
     -- What to install: the targets (or upgrades), then what they need.
@@ -615,7 +713,7 @@ local function syncOp(o, shell)
         end
         visiting[name] = nil
         plan[name] = true
-        insert(order, {info = e.info, source = e.source, reason = reason, old = installed[name]})
+        insert(order, {info = e.info, source = e.source, reason = reason, old = installed[name], files = e.files})
         return true
     end
     local wanted = {}
