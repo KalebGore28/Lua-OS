@@ -19,6 +19,7 @@
 -- busy), getVehicles about six of them, and a freight car's 32 slots 32.
 -- Nothing here reads anything on its own: only events and commands do.
 local objects = require("objects")
+local inventory = require("inventory")
 local log = require("log")
 
 local insert, remove, concat = table.insert, table.remove, table.concat
@@ -167,65 +168,8 @@ function trains.list(self)
     return found
 end
 
---- What an item stack is: {name, count, form}, or nil for an empty slot.
-local function stack(inv, i)
-    local st = call(inv, "getStack", i)
-    local item = st and read(st, "item")
-    local itype = item and read(item, "type")
-    local count = st and read(st, "count")
-    if itype == nil or type(count) ~= "number" or count <= 0 then
-        return nil
-    end
-    return {name = tostring(read(itype, "name") or "?"), count = count, form = read(itype, "form")}
-end
-
---- What an inventory holds, summed by item: {{name, count, form}...}.
---- quick: stop at the first item found (a freight car usually holds one).
-function trains.contents(inv, quick)
-    local items, byName = {}, {}
-    if inv == nil then
-        return items
-    end
-    local size = tonumber(read(inv, "size")) or 0
-    if quick and (tonumber(read(inv, "itemCount")) or 0) <= 0 then
-        return items
-    end
-    for i = 0, size - 1 do
-        local it = stack(inv, i)
-        if it then
-            local have = byName[it.name]
-            if have then
-                have.count = have.count + it.count
-            else
-                byName[it.name] = it
-                insert(items, it)
-            end
-            if quick then
-                -- The rest of the car is counted, not read.
-                it.count = tonumber(read(inv, "itemCount")) or it.count
-                it.partial = true
-                break
-            end
-        end
-    end
-    return items
-end
-
---- "6400 Plastic", "2400 m³ Water".
-function trains.amountText(it)
-    if it.form == 2 or it.form == 3 then
-        return ("%g m³ %s"):format(math.floor(it.count / 100 + 0.5) / 10, it.name)
-    end
-    return ("%d %s"):format(it.count, it.name)
-end
-
-function trains.itemsText(items)
-    local parts = {}
-    for _, it in ipairs(items) do
-        insert(parts, trains.amountText(it))
-    end
-    return #parts > 0 and concat(parts, ", ") or "empty"
-end
+-- What an inventory holds (lib/inventory.lua).
+trains.contents, trains.amountText, trains.itemsText = inventory.contents, inventory.amountText, inventory.itemsText
 
 --- A timetable's stops: {{station (name), rule}...}, and the index (from 1)
 --- of the one the train goes to now, or is docked at.
