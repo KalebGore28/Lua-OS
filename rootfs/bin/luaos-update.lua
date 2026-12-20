@@ -1,6 +1,10 @@
 -- bin/luaos-update.lua
 -- luaos-update [-c] [-y] [-f] [-v] [--from HOST]   updates Lua-OS from
 -- another computer on the network, like pacman -Syu from a local mirror.
+-- luaos-update --from github                       downloads the newest
+-- release from GitHub with the Internet Card (lib/github.lua). It asks
+-- before it connects, every time (-y doesn't answer that), and fetches only
+-- the files that changed since this computer's build (-f: every file).
 -- luaos-update --serve                              shares this computer's
 -- Lua-OS, and the packages in /srv/pkg, with the network (the
 -- luaos-updated service runs it; pacman installs the packages).
@@ -18,17 +22,20 @@ local pkg = require("pkg")
 local release = require("release")
 local socket = require("socket")
 local update = require("update")
+local github = require("github")
 
 local TIMEOUT_SECONDS = update.TIMEOUT_SECONDS
 
-local cmd = command("luaos-update", "Update Lua-OS from another computer on the network.",
+local cmd = command("luaos-update", "Update Lua-OS from another computer on the network, or from GitHub.",
     "Computers share their Lua-OS when the luaos-updated service runs on them " ..
-    "(systemctl enable --now luaos-updated). The highest BUILD_ID in /etc/os-release wins.")
+    "(systemctl enable --now luaos-updated). The highest BUILD_ID in /etc/os-release wins. " ..
+    "--from github downloads the newest release from GitHub with the Internet Card; it always asks first, " ..
+    "and once this computer has it, it can share it with the network.")
 cmd:flag("-c --check", "Only list the computers that share updates, and their builds.")
-cmd:flag("-y --yes", "Don't ask before applying the update.")
-cmd:flag("-f --force", "Update even if the other computer's build isn't newer (repairs changed files).")
+cmd:flag("-y --yes", "Don't ask before applying the update (GitHub still asks before connecting).")
+cmd:flag("-f --force", "Update even if the build isn't newer, and fetch every file (repairs changed files).")
 cmd:flag("-v --verbose", "Name every file as it is replaced.")
-cmd:option("--from", "Update from this computer instead of the newest one found."):argname("<host>")
+cmd:option("--from", "Update from this computer instead of the newest one found, or from github."):argname("<host>")
 cmd:flag("--serve", "Share this computer's Lua-OS, and its packages in /srv/pkg, with the network (what luaos-updated runs).")
 
 local millis = computer.millis
@@ -211,36 +218,28 @@ end
 ---------------------------------------------------------------------------
 -- Client
 
-local function run(opts, shell)
+--- The newest computer on the network that shares Lua-OS (or --from
+--- HOST): a source for run() (see there), or nil and the exit status.
+local function lanSource(opts, shell, my_build, fail)
     local mine = release.read("/") or {}
-    local my_build = tonumber(mine.BUILD_ID) or 0
-    local tick = files.ticker(shell)
-    local function fail(message)
-        if message == "interrupted" then
-            return command.INTERRUPTED
-        end
-        shell.eprint("luaos-update: " .. message)
-        return command.FAILURE
-    end
-
-    -- 1. Find a computer to update from.
     local source
     if opts.from then
         local address, card = network:resolve(opts.from, shell.tick)
         if not address then
-            return fail("cannot find " .. opts.from .. ": " .. tostring(card))
+            return nil, fail("cannot find " .. opts.from .. ": " .. tostring(card))
         end
         source = {address = address, host = opts.from, build = nil}
     else
         shell.print(":: Looking for updates on the network...")
         local offers, err = update.discover(shell)
         if not offers then
-            return fail(err)
+            return nil, fail(err)
         end
         if #offers == 0 then
             shell.print("No computer on the network shares Lua-OS updates.")
             shell.print("Start sharing on one with: systemctl enable --now luaos-updated")
-            return opts.check and command.OK or command.FAILURE
+            shell.print("Or download the newest release from GitHub (needs an Internet Card): luaos-update --from github")
+            return nil, opts.check and command.OK or command.FAILURE
         end
         for _, offer in ipairs(offers) do
             shell.print(("   %-16s build %-4d %s"):format(offer.host, offer.build, offer.version))
@@ -249,24 +248,25 @@ local function run(opts, shell)
         if opts.check then
             shell.print(("This computer: build %d (%s). %s"):format(my_build, mine.VERSION_ID or "-",
                 source.build > my_build and ("Build " .. source.build .. " is available.") or "Up to date."))
-            return command.OK
+            return nil, command.OK
         end
         if source.build <= my_build and not opts.force then
             shell.print((":: Lua-OS is up to date (build %d%s)."):format(my_build, source.build < my_build and
                 (", newer than the network's " .. source.build) or ""))
-            return command.OK
+            return nil, command.OK
         end
     end
 
-    -- 2. The list of files.
+    -- The list of files.
     local conn, cerr = update.connect(source.address, shell)
     if not conn then
-        return fail(cerr == "interrupted" and cerr or ("cannot connect to " .. source.host .. ": " .. tostring(cerr)))
+        return nil,
+            fail(cerr == "interrupted" and cerr or ("cannot connect to " .. source.host .. ": " .. tostring(cerr)))
     end
     local r = update.reader(conn, shell)
     local function abort(message)
         conn:close()
-        return fail(message)
+        return nil, fail(message)
     end
     conn:send("MANIFEST\n")
     local header, err = r.line()
@@ -274,7 +274,6 @@ local function run(opts, shell)
     if not build then
         return abort(header and ("unexpected answer: " .. header) or err)
     end
-    build = tonumber(build) or 0
     local manifest = {}
     for _ = 1, tonumber(count) do
         local line, lerr = r.line()
@@ -287,31 +286,122 @@ local function run(opts, shell)
     if r.line() ~= "END" then
         return abort("the file list didn't end properly")
     end
+    local closed = false
+    return {
+        name = source.host, build = tonumber(build) or 0, version = version, manifest = manifest, wanted = manifest,
+        -- One file at a time, in order.
+        fetch = function(each)
+            for _, entry in ipairs(manifest) do
+                conn:send("GET " .. entry.path .. "\n")
+                local data, derr = update.receive(r, entry.size, entry.path)
+                if not data then
+                    return nil, derr
+                end
+                local ok, why = each(entry, data)
+                if not ok then
+                    return nil, why
+                end
+            end
+            return true
+        end,
+        close = function()
+            if not closed then
+                closed = true
+                pcall(conn.send, conn, "BYE\n")
+                conn:close()
+            end
+        end
+    }
+end
+
+local function run(opts, shell)
+    local mine = release.read("/") or {}
+    local my_build = tonumber(mine.BUILD_ID) or 0
+    local tick = files.ticker(shell)
+    local function fail(message)
+        if message == "interrupted" then
+            return command.INTERRUPTED
+        end
+        shell.eprint("luaos-update: " .. message)
+        return command.FAILURE
+    end
+
+    -- 1. Where from: GitHub (asked first, every time), or a computer on
+    -- the network. Each gives the new build's file list (manifest), which
+    -- of them to fetch, and fetch(each), which calls each(entry, data) as
+    -- files arrive.
+    local source
+    if opts.from == "github" then
+        local repo = github.repo(mine)
+        local yes = github.ask(shell, (":: Look for a newer Lua-OS on github.com/%s? This connects to the internet."):format(
+            repo))
+        if yes == nil then
+            return fail("interrupted")
+        elseif not yes then
+            shell.print("Nothing was downloaded.")
+            return command.OK
+        end
+        shell.print(":: Reading the newest release...")
+        local rel, err = github.latest(shell, repo)
+        if not rel then
+            return fail(err)
+        end
+        if opts.check then
+            shell.print(("   github.com/%s  build %-4d %s"):format(repo, rel.build, rel.version or "-"))
+            shell.print(("This computer: build %d (%s). %s"):format(my_build, mine.VERSION_ID or "-",
+                rel.build > my_build and ("Build " .. rel.build .. " is available.") or "Up to date."))
+            return command.OK
+        end
+        local manifest, wanted = {}, {}
+        for _, entry in ipairs(rel.files) do
+            if update.isSystem(entry.path) and not update.isLocal(entry.path) then
+                manifest[#manifest + 1] = entry
+                -- Only what changed since this computer's build (or what
+                -- differs in size: edited or missing); every file with -f.
+                if opts.force or not entry.changed or entry.changed > my_build or
+                    update.size(entry.path) ~= entry.size then
+                    wanted[#wanted + 1] = entry
+                end
+            end
+        end
+        source = {
+            name = "github.com/" .. repo, build = rel.build, version = rel.version or "-", manifest = manifest,
+            wanted = wanted,
+            fetch = function(each)
+                return github.fetchAll(shell, repo, rel, wanted, each)
+            end,
+            close = function() end
+        }
+    else
+        local found, status = lanSource(opts, shell, my_build, fail)
+        if not found then
+            return status
+        end
+        source = found
+    end
+    local build, version, manifest = source.build, source.version, source.manifest
     if build <= my_build and not opts.force then
-        conn:send("BYE\n")
-        conn:close()
-        shell.print((":: Lua-OS is up to date (build %d; %s has build %d)."):format(my_build, source.host, build))
+        source.close()
+        shell.print((":: Lua-OS is up to date (build %d; %s has build %d)."):format(my_build, source.name, build))
         return command.OK
     end
-    shell.print((":: Updating from %s: build %d -> %d (%s -> %s)"):format(source.host, my_build, build,
+    shell.print((":: Updating from %s: build %d -> %d (%s -> %s)"):format(source.name, my_build, build,
         mine.VERSION_ID or "-", version))
 
-    -- 3. Download everything; keep what differs in the cache.
+    -- 3. Download; keep what differs in the cache.
     local _, stopped = files.removeTree(update.CACHE, tick)
     if stopped then
-        return abort("interrupted")
+        source.close()
+        return fail("interrupted")
     end
-    shell.print(":: Downloading " .. #manifest .. " files...")
+    local wanted = source.wanted
+    shell.print(":: Downloading " .. #wanted .. " files...")
     local changes = {} -- {path, target, kind = "M"|"A"|"N"}
     local owners = pkg.owners("/") -- files that packages installed
     local takeovers = {} -- of those, the ones the new build ships
     local originals = {} -- settings files as the new build ships them
-    for i, entry in ipairs(manifest) do
-        conn:send("GET " .. entry.path .. "\n")
-        local data, derr = update.receive(r, entry.size, entry.path)
-        if not data then
-            return abort(derr)
-        end
+    local done = 0
+    local function consider(entry, data)
         local current = files.read(entry.path)
         local change
         if update.isLocalSetting(entry.path) then
@@ -336,21 +426,29 @@ local function run(opts, shell)
         if change then
             local staged = update.CACHE .. entry.path
             if not update.makeParents(staged, tick) or tick() == false then
-                return abort("interrupted")
+                return nil, "interrupted"
             end
             local ok, f = pcall(filesystem.open, staged, "wb")
             if not ok or not f or not pcall(f.write, f, data) then
-                return abort("cannot write " .. staged)
+                return nil, "cannot write " .. staged
             end
             f:close()
             changes[#changes + 1] = change
         end
-        if i % 20 == 0 then
-            shell.print(("   %d/%d"):format(i, #manifest))
+        done = done + 1
+        if done % 20 == 0 then
+            shell.print(("   %d/%d"):format(done, #wanted))
         end
+        return true
     end
-    conn:send("BYE\n")
-    conn:close()
+    local fetched, ferr = source.fetch(consider)
+    source.close()
+    if not fetched then
+        return fail(ferr)
+    end
+    table.sort(changes, function(a, b)
+        return a.target < b.target
+    end)
 
     -- Files an earlier install or update put here that the new build dropped.
     local removals = {}

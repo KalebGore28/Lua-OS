@@ -81,6 +81,17 @@ function update.isLocal(path)
     return owned[path] ~= nil or update.isLocalSetting(path)
 end
 
+--- True for a path in the system folders (update.SYSTEM): what an update
+--- installs. /srv (packages) and /var are not.
+function update.isSystem(path)
+    for _, dir in ipairs(update.SYSTEM) do
+        if path:sub(1, #dir + 1) == dir .. "/" then
+            return true
+        end
+    end
+    return false
+end
+
 --- True for a settings file: /etc, except /etc/os-release (which says
 --- which build this is). See update.configChange.
 function update.isConfig(path)

@@ -14,14 +14,24 @@
 #                         build-N tag
 #
 # manifest.txt, one item a line:
-#   LUAOS 1                     the manifest's format
+#   LUAOS 2                     the manifest's format
 #   VERSION 0.10                VERSION_ID
 #   BUILD 160
-#   COMMIT <sha>                the files are at
-#                               raw.githubusercontent.com/OWNER/REPO/<sha>/rootfs/PATH
-#   FILE <size> <path>          one for each file, path from the drive's root
-#                               (bin/ls.lua); /etc/os-release is the one
-#                               in the release, not the commit's
+#   COMMIT <sha>                the commit the files come from
+#   FILE <size> <changed> <how> <path>
+#                               one for each file: its size in bytes, the
+#                               build it last changed in (so a computer
+#                               fetches only what is newer than its own),
+#                               where to get it, and its path from the
+#                               drive's root (bin/ls.lua). <how> is
+#                                 raw  raw.githubusercontent.com/OWNER/REPO/<sha>/rootfs/PATH
+#                                 hex  the release's file PATH.hex (slashes
+#                                      as dots), the bytes as hex digits:
+#                                      for anything not plain ASCII (the
+#                                      sounds, text with "m³"), which the
+#                                      game's HTTP might not carry intact
+#                                 release  the release's file of that name
+#                                      (os-release, with this BUILD_ID)
 #   DIR <path>                  an empty folder to make (mnt, var/log...)
 # Only files git tracks are in it, under bin boot etc lib usr srv.
 set -euo pipefail
@@ -40,7 +50,7 @@ trap 'rm -rf "$stage"' EXIT
 sed "s/^BUILD_ID=.*/BUILD_ID=$build/" rootfs/etc/os-release > "$out/os-release"
 
 {
-    echo "LUAOS 1"
+    echo "LUAOS 2"
     echo "VERSION $version"
     echo "BUILD $build"
     echo "COMMIT $commit"
@@ -48,12 +58,23 @@ sed "s/^BUILD_ID=.*/BUILD_ID=$build/" rootfs/etc/os-release > "$out/os-release"
         while IFS= read -r -d '' f; do
             path=${f#rootfs/}
             mkdir -p "$stage/$(dirname "$path")"
+            size=$(wc -c < "$f" | tr -d ' ')
             if [ "$path" = etc/os-release ]; then
                 cp "$out/os-release" "$stage/$path"
+                size=$(wc -c < "$out/os-release" | tr -d ' ')
+                changed=$build how=release
             else
                 cp "$f" "$stage/$path"
+                prev=$(git log -1 --format=%H -- "$f")
+                changed=$([ -n "$prev" ] && git rev-list --count "$prev" || echo "$build")
+                if LC_ALL=C grep -q '[^[:print:][:space:]]' "$f"; then
+                    how=hex
+                    od -An -v -tx1 "$f" | tr -d ' \n' > "$out/$(echo "$path" | tr / .).hex"
+                else
+                    how=raw
+                fi
             fi
-            echo "FILE $(wc -c < "$stage/$path" | tr -d ' ') $path"
+            echo "FILE $size $changed $how $path"
         done
     for d in mnt root tmp var var/log var/lib var/lib/luaos; do
         mkdir -p "$stage/$d"
