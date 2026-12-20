@@ -44,23 +44,15 @@ local PLATFORMS = {Build_TrainStation_C = "station", Build_TrainDockingStation_C
                    Build_TrainDockingStationLiquid_C = "fluid", Build_TrainPlatformEmpty_C = "empty",
                    Build_TrainPlatformEmpty_02_C = "empty"}
 
-local function typeOf(object)
-    local name = read(object, "internalName")
-    if type(name) ~= "string" then
-        return nil
-    end
-    return (name:gsub("_%d+$", ""))
-end
-
 --- A car's kind: "locomotive", "freight car", or its type tidied up.
 function trains.carKind(vehicle)
-    local t = typeOf(vehicle) or "?"
+    local t = objects.internalType(vehicle) or "?"
     return CARS[t] or (t:gsub("^BP_", ""):gsub("_C$", ""):gsub("_", " "):lower())
 end
 
 --- A platform's kind: "station", "freight", "fluid", "empty", or its type.
 function trains.platformKind(platform)
-    local t = typeOf(platform) or objects.typeName(platform)
+    local t = objects.internalType(platform) or objects.typeName(platform)
     return PLATFORMS[t] or (t:gsub("^Build_", ""):gsub("_C$", ""))
 end
 

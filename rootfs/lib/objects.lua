@@ -63,6 +63,21 @@ function objects.typeName(object)
     return text:match("<(.-)>") or text
 end
 
+--- The game's own type of an object, from its internal name
+--- ("BP_Truck_C_2147425886" gives "BP_Truck_C"), or nil. For objects
+--- FicsIt-Networks hands out as their class (train cars come back as
+--- Object<RailroadVehicle>, trucks as Object<WheeledVehicle>), where
+--- typeName only gives the class.
+function objects.internalType(object)
+    local ok, name = pcall(function()
+        return object.internalName
+    end)
+    if not ok or type(name) ~= "string" then
+        return nil
+    end
+    return (name:gsub("_%d+$", ""))
+end
+
 -- Reading and calling into the game without a closure each time (a
 -- pcall(function() ... end) builds one, and table.pack/unpack two tables:
 -- several times the cost of the read itself on a FicsIt-Networks computer).
