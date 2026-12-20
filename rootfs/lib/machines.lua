@@ -547,9 +547,12 @@ function machines.fullUpdate(self, m, progress)
     m.progress, m.progressAt = progress, now
     -- The draw while working, lowest and highest, for this recipe and speed.
     local potential = read(o, "potential")
-    local drawKey = tostring(recipeName) .. "@" .. tostring(potential) .. "x" .. tostring(read(o, "productionBoost"))
+    local boost = read(o, "productionBoost")
+    local drawKey = tostring(recipeName) .. "@" .. tostring(potential) .. "x" .. tostring(boost)
     if drawKey ~= m.drawKey then
         m.drawKey, m.drawLow, m.drawHigh, m.drawSamples = drawKey, nil, nil, 0
+        -- Somersloops multiply what a cycle makes, not what it uses.
+        m.boost = type(boost) == "number" and boost > 0 and boost or 1
         -- Seconds a cycle takes at this recipe and clock speed, for
         -- cyclesDone.
         m.cycle = not m.extractor and read(o, "cycleTime") or nil
