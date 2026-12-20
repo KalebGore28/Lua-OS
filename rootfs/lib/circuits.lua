@@ -70,6 +70,7 @@ local circuits = {
     EVENTS = 100,
     REFRESH_MS = 1000,
     STANDBY_MS = 5000, -- how often a still generator's standby is read again (see readGenerator)
+    SWITCH_MS = 5000, -- how often a switch's isSwitchOn is read again (see readSwitch)
     poles = {}, -- pole devices (from the driver)
     batteries = {}, -- batteries (from the driver): {dev, store, ...}
     switches = {}, -- power switches (from the driver): {dev, on, ...}
@@ -350,8 +351,18 @@ function circuits.refresh(self, force)
             local c = sw.sideEntries and sw.sideEntries[i]
             sw.sides[i] = c and c.number or false
         end
+        -- A switch that is on joins its sides into one grid, and each side
+        -- then reads the whole grid's numbers; off, they part. When that
+        -- changes, the switch is read at once (see readSwitch).
+        local a, b = sw.sideEntries and sw.sideEntries[1], sw.sideEntries and sw.sideEntries[2]
+        local joined = a ~= nil and b ~= nil and a.capacity == b.capacity and a.used == b.used and
+                           a.made == b.made
+        if sw.joined ~= nil and joined ~= sw.joined then
+            sw.onStale = true
+        end
+        sw.joined = joined
         sw.sideEntries = nil
-        circuits.readSwitch(sw)
+        circuits.readSwitch(sw, force)
     end
 end
 
@@ -723,19 +734,28 @@ local OWN_MS = 5000
 
 --- Reads one switch: on or off, its priority and its name, and logs
 --- changes (a priority switch also turns off by itself when power runs
---- short).
-function circuits.readSwitch(sw)
+--- short). isSwitchOn waits for the game's next frame (about 16 ms, seen
+--- in-game: 5% of a computer's time for two switches read every second),
+--- so unless `force` it is read again only every SWITCH_MS, after this
+--- computer set the switch, or when its two sides join or part (refresh
+--- sets onStale); the rest is read each time.
+function circuits.readSwitch(sw, force)
     local o = sw.dev.object
     if not objects.valid(o) then
         return
     end
-    local on = read(o, "isSwitchOn") == true
+    local now = computer.millis()
+    local on = sw.on
+    local asked = sw.wanted ~= nil and now - (sw.wantedAt or 0) < OWN_MS
+    if force or on == nil or sw.onStale or asked or not sw.onAt or now - sw.onAt >= circuits.SWITCH_MS then
+        on = read(o, "isSwitchOn") == true
+        sw.onAt, sw.onStale = now, nil
+    end
     if read(o, "hasBuildingTag") == true then
         local tag = read(o, "buildingTag")
         sw.tag = type(tag) == "string" and tag ~= "" and tag or nil
     end
     local priority = sw.isPriority and read(o, "priority") or nil
-    local now = computer.millis()
     local ours = sw.wanted ~= nil and now - (sw.wantedAt or 0) < OWN_MS
     local where = {number = sw.sides and (sw.sides[1] or sw.sides[2]) or nil}
     if sw.on ~= nil and on ~= sw.on then

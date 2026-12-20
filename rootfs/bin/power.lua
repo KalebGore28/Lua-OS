@@ -355,7 +355,7 @@ local function settle(sw, on, ms, shell)
         if not shell.tick() then
             return false
         end
-        circuits.readSwitch(sw)
+        circuits.readSwitch(sw, true)
     end
     return sw.on == on
 end
