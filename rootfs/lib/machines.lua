@@ -689,13 +689,22 @@ function machines.add(self, dev)
     insert(self.list, m)
     self.version = self.version + 1 -- the list changed (lib/circuits.lua groups machines by it)
     pcall(event.listen, dev.object)
-    self:update(m)
+    -- No look yet: nobody watches it (a look's standby read waits for the
+    -- game, 24 ms on steel-factory, and boot found 35 machines in 1.7 s).
+    -- Watching starts with fresh looks (watchStarted). The recipe is cheap
+    -- and says what it is for.
+    if not m.extractor then
+        local r = call(m.object, "getRecipe")
+        m.recipeName = r ~= nil and tostring(read(r, "name") or "?") or nil
+        m.recipeInfo = machines.recipe(r)
+    end
     if m.extractor and not m.extractor.activator then
         m.purity = purityOf(m)
         self:learnOre(m)
     end
-    log.status("OK", "machine", "Found ", m.name, " ", dev.name, ": ",
-        m.recipeName and ("making " .. m.recipeName) or m.state)
+    local doing = m.recipeName and ("making " .. m.recipeName) or (not m.extractor and "no recipe") or
+                      (m.ore and ("on " .. m.ore.name))
+    log.status("OK", "machine", "Found ", m.name, " ", dev.name, doing and (": " .. doing) or "")
 end
 
 --- An extractor's belt connectors (outputs), or {}.
