@@ -631,7 +631,7 @@ return function(args, shell)
         if ev.what == "made" then
             local parts = {}
             for _, p in ipairs(ev.products or {}) do
-                insert(parts, machines.amountText(p))
+                insert(parts, machines.amountText(p, ev.times))
             end
             return who .. ": made " .. (#parts > 0 and concat(parts, ", ") or "something")
         elseif ev.what == "recipe" then

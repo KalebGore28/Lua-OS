@@ -321,9 +321,17 @@ local function record(m, what, extra)
     for k, v in pairs(extra or {}) do
         ev[k] = v
     end
-    insert(m.events, ev)
-    while #m.events > machines.EVENTS do
-        remove(m.events, 1)
+    local events = m.events
+    events[#events + 1] = ev
+    -- Trimmed in one go once it holds twice EVENTS: removing the oldest
+    -- at each event shifts the whole list, and a fast machine (a Smelter
+    -- at 250%) records one at nearly every look.
+    if #events > 2 * machines.EVENTS then
+        local kept, from = {}, #events - machines.EVENTS
+        for i = from + 1, #events do
+            kept[i - from] = events[i]
+        end
+        m.events = kept
     end
     return ev
 end
@@ -443,6 +451,34 @@ local function sampleDraw(m)
     end
 end
 
+--- How many cycles finished between two looks at a working machine. A
+--- cycle shorter than the time between looks (a Smelter at 250%: 0.8 s,
+--- looked at once a second) wraps around between them, so a drop in
+--- progress alone misses most of them: the time that passed says how far
+--- progress went, the start and end say where. Without a cycle time, or
+--- when it wasn't working at the last look, a drop counts as one cycle.
+local function cyclesDone(m, last, progress, now)
+    local wrapped = progress < last - 0.2 and 1 or 0
+    local cycle, at = m.cycle, m.progressAt
+    if m.state ~= "working" or type(cycle) ~= "number" or cycle <= 0 or not at or now <= at then
+        return wrapped
+    end
+    local n = math.floor((now - at) / 1000 / cycle + last - progress + 0.5)
+    return math.max(n, wrapped)
+end
+
+--- Counts n finished cycles: made, and one "made" event for them all
+--- (products are one cycle's, times says how many; nothing is copied, as
+--- a fast machine counts at most looks).
+local function countMade(m, n)
+    if n <= 0 then
+        return
+    end
+    m.made = m.made + n
+    local ev = record(m, "made")
+    ev.products, ev.count, ev.times = m.recipeInfo and m.recipeInfo.products or {}, n, n
+end
+
 --- Looks at a machine again. A machine that is working, and whose
 --- progress moved since the last look, only has its progress read (a
 --- finished cycle is counted): FicsIt Lua is slow (in the steel factory
@@ -457,11 +493,8 @@ function machines.update(self, m)
         type(last) == "number" and progress ~= last then
         local now = computer.millis()
         if now - m.fullAt < machines.FULL_MS then
-            if progress < last - 0.2 then
-                m.made = m.made + 1
-                record(m, "made", {products = m.recipeInfo and m.recipeInfo.products or {}})
-            end
-            m.progress = progress
+            countMade(m, cyclesDone(m, last, progress, now))
+            m.progress, m.progressAt = progress, now
             -- What a full look at a working machine would do too.
             m.stillSince, m.stillReason, m.pending, m.resumedAt, m.standbyAt = nil, nil, nil, nil, now
             -- Its draw, while it may still swing (see drawSamples).
@@ -496,18 +529,20 @@ function machines.fullUpdate(self, m, progress)
     if m.extractor then
         self:extractorMade(m, now, standby)
     end
-    -- A finished cycle: progress started again from near 0.
-    if not m.extractor and type(progress) == "number" and type(m.progress) == "number" and progress < m.progress - 0.2 then
-        m.made = m.made + 1
-        local products = m.recipeInfo and m.recipeInfo.products or {}
-        record(m, "made", {products = products})
+    -- Finished cycles: progress started again from near 0, maybe more
+    -- than once.
+    if not m.extractor and type(progress) == "number" and type(m.progress) == "number" then
+        countMade(m, cyclesDone(m, m.progress, progress, now))
     end
-    m.progress = progress
+    m.progress, m.progressAt = progress, now
     -- The draw while working, lowest and highest, for this recipe and speed.
     local potential = read(o, "potential")
     local drawKey = tostring(recipeName) .. "@" .. tostring(potential) .. "x" .. tostring(read(o, "productionBoost"))
     if drawKey ~= m.drawKey then
         m.drawKey, m.drawLow, m.drawHigh, m.drawSamples = drawKey, nil, nil, 0
+        -- Seconds a cycle takes at this recipe and clock speed, for
+        -- cyclesDone.
+        m.cycle = not m.extractor and read(o, "cycleTime") or nil
     end
     if moving and standby ~= true then
         sampleDraw(m)
@@ -807,11 +842,13 @@ end
 
 --- The events of a machine newer than `after`.
 function machines.eventsAfter(m, after)
+    local events, first = m.events, #m.events + 1
+    while first > 1 and events[first - 1].seq > after do
+        first = first - 1
+    end
     local found = {}
-    for _, ev in ipairs(m.events) do
-        if ev.seq > after then
-            insert(found, ev)
-        end
+    for i = first, #events do
+        found[#found + 1] = events[i]
     end
     return found
 end
