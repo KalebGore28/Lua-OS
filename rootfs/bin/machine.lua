@@ -12,6 +12,7 @@
 --   machine watch | while read line; do ...; done
 local machines = require("machines")
 local columns = require("columns")
+local devices = require("devices")
 
 local insert, concat = table.insert, table.concat
 local OK, FAIL, USAGE, INTERRUPTED = 0, 1, 2, 130
@@ -45,6 +46,10 @@ WHICH   a nickname (set it in the game), a number from the list, all, a
         kind like constructors or miners, or a device name like machine0.
         Left out:
         all of them (for a change: only if there is just one).
+
+A machine is looked at only while something watches it: this command
+while it runs, machine watch or wait, or a service that subscribes to it.
+Nobody watching, it costs nothing, and what it made isn't counted.
 
 In scripts:
   machine 1 recipe Screws && machine 1 wait made 10 && machine 1 pause
@@ -165,6 +170,42 @@ local function madeText(m, times)
     return #parts > 0 and concat(parts, ", ") or (times .. " cycles")
 end
 
+--- Watches the machines while the command runs (they are looked at only
+--- while someone does: see lib/devices.lua), and makes sure what is shown
+--- is now: a machine nobody watched yet gets two looks, a moment apart
+--- (one finds where its progress is, the next whether it moves). One
+--- already watched (by machine watch, or a service) is current already.
+--- The subscriptions go into held, given back when the command ends. False
+--- if interrupted.
+local GAP_MS = 300
+
+local function watchAll(entries, shell, held)
+    for _, e in ipairs(entries) do
+        insert(held, devices:subscribe(e.m.dev))
+    end
+    for pass = 1, 2 do
+        local looked = false
+        for _, e in ipairs(entries) do
+            if not machines.ready(e.m) then
+                machines:update(e.m)
+                looked = true
+            end
+        end
+        if not looked then
+            break
+        end
+        if pass == 1 then
+            local from = computer.millis()
+            while computer.millis() - from < GAP_MS do
+                if not shell.tick() then
+                    return false
+                end
+            end
+        end
+    end
+    return true
+end
+
 local function show(entries, shell)
     local rows = {{"#", "NAME", "MAKING", "STATE", "CLOCK", "DEVICE"}}
     for _, e in ipairs(entries) do
@@ -177,12 +218,34 @@ local function show(entries, shell)
     end
 end
 
+--- "Watched for": how long since someone began watching the machine.
+local function ago(since)
+    local secs = math.floor((computer.millis() - since) / 1000)
+    local n, unit = secs, "second"
+    if secs >= 3600 then
+        n, unit = math.floor(secs / 3600), "hour"
+    elseif secs >= 60 then
+        n, unit = math.floor(secs / 60), "minute"
+    end
+    return n .. " " .. unit .. (n == 1 and "" or "s")
+end
+
+--- What a recipe machine made: counted only while it is watched, so only
+--- when something besides this command watches it.
+local function madeLine(m, e)
+    if devices:subscribers(m.dev) <= 1 or not m.watchedSince then
+        return "not counted (only while something watches it: machine " .. e.number .. " watch counts)"
+    end
+    local over = "in the " .. ago(m.watchedSince) .. " it has been watched"
+    return m.made > 0 and (m.made .. " times " .. over .. " (" .. madeText(m, m.made) .. ")") or ("nothing " .. over)
+end
+
 local function details(e, shell)
     local m, o = e.m, e.m.object
     -- A full look first: a working machine's recipe and clock speed are
     -- otherwise read again only every few seconds (machines.FULL_MS).
     -- Extractors get a full look every second anyway.
-    if not m.extractor then
+    if not m.extractor and machines.watched(m) then
         m.checkNow = true
         machines:update(m)
     end
@@ -213,28 +276,23 @@ local function details(e, shell)
         local what = m.ore and m.ore.name or "items"
         local amount = m.ore and machines.isFluid(m.ore) and (("%g m³ "):format(math.floor(m.made / 100 + 0.5) / 10)) or
                            (grouped(m.made) .. " ")
-        -- Since boot, or since counting was last turned on or off.
-        local since = "since boot"
-        if m.madeSince then
-            local secs = math.floor((computer.millis() - m.madeSince) / 1000)
-            local n, unit = secs, "second"
-            if secs >= 3600 then
-                n, unit = math.floor(secs / 3600), "hour"
-            elseif secs >= 60 then
-                n, unit = math.floor(secs / 60), "minute"
-            end
-            since = "in the last " .. n .. " " .. unit .. (n == 1 and "" or "s")
-        end
+        -- Since counting was last turned on or off, or since it was first
+        -- watched (it is counted only while watched).
+        local from = m.madeSince or m.watchedSince
+        local since = from and ("in the last " .. ago(from)) or ""
         if m.counting then
             shell.print("  made:          " .. amount .. what .. " " .. since .. ", each one counted")
+        elseif devices:subscribers(m.dev) <= 1 then
+            shell.print("  made:          not counted (only while something watches it: machine " .. e.number ..
+                            " watch counts" .. (#(call(o, "getFactoryConnectors") or {}) > 0 and
+                    (", and machine " .. e.number .. " count counts each one all the time") or "") .. ")")
         else
             shell.print("  made:          about " .. amount .. what .. " " .. since .. ", from its speed" ..
                 (#(call(o, "getFactoryConnectors") or {}) > 0 and
                     ("; machine " .. e.number .. " count counts each one") or ""))
         end
     else
-        shell.print("  made:          " .. (m.made > 0 and (m.made .. " times since boot (" .. madeText(m, m.made) .. ")") or
-            "nothing since boot"))
+        shell.print("  made:          " .. madeLine(m, e))
     end
     local lo, hi = read(o, "minPotential"), read(o, "maxPotential")
     shell.print("  clock speed:   " .. percent(read(o, "potential")) ..
@@ -456,7 +514,9 @@ local function change(e, o)
             return false, tostring(why)
         end
         m.standbyStale = true
-        machines:update(m)
+        if machines.watched(m) then
+            machines:update(m)
+        end
         return true, o.action == "pause" and "paused (standby)" or "running again"
     elseif o.action == "clock" then
         local n = tonumber(((o.rest[1] or ""):gsub("%%$", "")))
@@ -538,7 +598,7 @@ local function change(e, o)
     return false, "nothing to do"
 end
 
-return function(args, shell)
+local function main(args, shell, held)
     local all = list()
     local o, err = parseArgs(args, all)
     if not o then
@@ -555,6 +615,13 @@ return function(args, shell)
         return FAIL
     end
     local entries = o.which or all
+
+    -- What is shown, watched for and waited for is looked at now.
+    if not o.action or o.action == "watch" or o.action == "wait" then
+        if not watchAll(entries, shell, held) then
+            return INTERRUPTED
+        end
+    end
 
     if not o.action then
         if o.which and #entries == 1 then
@@ -737,4 +804,14 @@ return function(args, shell)
             return FAIL
         end
     end
+end
+
+return function(args, shell)
+    -- Subscriptions end with the process anyway; given back at once here.
+    local held = {}
+    local status = main(args, shell, held)
+    for _, sub in ipairs(held) do
+        devices:unsubscribe(sub)
+    end
+    return status
 end

@@ -88,8 +88,15 @@
 --     speed work (504 MW at 250%, 60 MW at 50%). So it counts as working
 --     whenever it isn't paused and has power (extractor.activator).
 --
+-- Watching (2026-12-19): a machine is looked at every second only while
+-- a program subscribed to it (lib/devices.lua; the driver is on demand).
+-- When the first subscriber comes, what was known is dropped (watchStarted)
+-- and its state comes again from fresh looks; made counts from then. A
+-- signal (ProductionChanged) is noted either way, but looked into only
+-- while watched.
+--
 -- self.list: {dev, object, name (Constructor, ...), state (see STATES),
---   made (cycles since boot, or items for an extractor), progress, events =
+--   made (cycles since watched, or items for an extractor), progress, events =
 --   {{seq, at, what, ...}}}. An extractor also has extractor (its EXTRACTORS
 --   entry), ore ({name, form, max}, once known), counting (made is counted
 --   from signals), madeSince (when counting was turned on or off: made
@@ -460,7 +467,10 @@ end
 local function cyclesDone(m, last, progress, now)
     local wrapped = progress < last - 0.2 and 1 or 0
     local cycle, at = m.cycle, m.progressAt
-    if m.state ~= "working" or type(cycle) ~= "number" or cycle <= 0 or not at or now <= at then
+    -- Just watched (fresh): it isn't known to have been working since the
+    -- first look, but moving now it most likely was.
+    local working = m.state == "working" or (m.fresh and m.state == "starting")
+    if not working or type(cycle) ~= "number" or cycle <= 0 or not at or now <= at then
         return wrapped
     end
     local n = math.floor((now - at) / 1000 / cycle + last - progress + 0.5)
@@ -600,11 +610,14 @@ function machines.fullUpdate(self, m, progress)
         local since = m.state == "working" and m.stillSince or m.pendingAt
         if now - since < machines.STEADY then
             m.updated = true
+            m.looks = (m.looks or 0) + 1
             return
         end
     end
     if state ~= m.state or detail ~= m.detail then
-        local first = not m.updated
+        -- The first state, and the first after a watch began (see
+        -- machines.watchStarted), is no change.
+        local first = not m.updated or (m.fresh and m.state == "starting")
         m.pending = nil
         m.state, m.detail = state, detail
         if not first then
@@ -612,7 +625,50 @@ function machines.fullUpdate(self, m, progress)
             log.info("machine", m.dev.name, ": ", state, detail and (" (" .. detail .. ")") or "")
         end
     end
+    if m.fresh and m.state ~= "starting" then
+        m.fresh = nil
+    end
     m.updated = true
+    m.looks = (m.looks or 0) + 1
+end
+
+--- Driver API: someone subscribed to a machine that nobody watched (see
+--- lib/devices.lua). What was known of it is old: it starts again as if
+--- just found, so its state comes from fresh looks and made counts from
+--- now. What it is set to (recipe, draw) is kept.
+function machines.watchStarted(self, dev)
+    local m = self:find(dev)
+    if not m then
+        return
+    end
+    local now = computer.millis()
+    m.watchedSince, m.looks, m.fresh = now, 0, true
+    m.progress, m.progressAt, m.fullAt, m.updated = nil, nil, nil, nil
+    m.stillSince, m.stillReason, m.pending, m.resumedAt = nil, nil, nil, nil
+    m.checkNow, m.standbyStale = true, true
+    m.made = 0
+    if m.extractor and not m.counting then
+        m.madeAt, m.madeShown, m.madeSince = now, 0, nil
+    end
+end
+
+--- Driver API: nobody watches the machine any more.
+function machines.watchEnded(self, dev)
+    local m = self:find(dev)
+    if m then
+        m.watchedSince = nil
+    end
+end
+
+--- Whether a machine is being watched (someone subscribed to it).
+function machines.watched(m)
+    return m.dev.subscribers ~= nil
+end
+
+--- Whether a watched machine's state is known: two looks since the watch
+--- began (one to see where its progress is, one to see it move).
+function machines.ready(m)
+    return m.dev.subscribers ~= nil and (m.looks or 0) >= 2
 end
 
 --- Driver API: a machine was found.
@@ -694,7 +750,9 @@ function machines.countItems(self, m, on)
             return false, "it has no belt to count items on (what it makes is worked out from its speed)"
         end
         if not m.counting then
-            -- Counted from now: the estimate so far is dropped.
+            -- Counted from now: the estimate so far is dropped. Counting
+            -- watches it until count off (a subscription nobody owns).
+            m.countSub = require("devices"):subscribe(m.dev, false)
             m.counting, m.madeSince, m.madeAt = true, computer.millis(), computer.millis()
             m.made, m.madeShown, m.counted = 0, 0, 0
         end
@@ -706,6 +764,10 @@ function machines.countItems(self, m, on)
             m.madeSince, m.madeAt, m.made, m.madeShown = computer.millis(), computer.millis(), 0, 0
         end
         m.counting = nil
+        if m.countSub then
+            require("devices"):unsubscribe(m.countSub)
+            m.countSub = nil
+        end
         if m.ore then
             listenBelt(m, false)
         end
@@ -820,7 +882,10 @@ function machines.event(self, dev, name, ...)
         m.signal = a
         m.standbyStale, m.checkNow = true, true
         record(m, "signal", {value = a, quiet = true})
-        self:update(m)
+        -- Looked at now only if watched: the next look sees it otherwise.
+        if m.dev.subscribers then
+            self:update(m)
+        end
     end
 end
 
@@ -836,7 +901,9 @@ function machines.setRecipe(self, m, class)
         return false, "the machine refused it"
     end
     m.checkNow = true
-    self:update(m)
+    if m.dev.subscribers then
+        self:update(m)
+    end
     return true
 end
 

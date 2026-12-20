@@ -4,7 +4,7 @@
 -- cable puts an adapter on the machine by itself. FicsIt-Networks gives
 -- recipe machines the Manufacturer API; miners and extractors are only
 -- Factory, so they are matched by type. lib/machines.lua follows their
--- state, and the machine command uses them.
+-- state while someone watches them, and the machine command uses them.
 local machines = require("machines")
 
 return {
@@ -23,8 +23,17 @@ return {
     remove = function(dev)
         machines:remove(dev)
     end,
+    -- Looked at every second only while a program subscribed to it (the
+    -- machine command does while it runs; see lib/devices.lua).
+    ondemand = true,
     tick = function(dev)
         machines:tick(dev)
+    end,
+    subscribed = function(dev)
+        machines:watchStarted(dev)
+    end,
+    unsubscribed = function(dev)
+        machines:watchEnded(dev)
     end,
     event = function(dev, name, ...)
         machines:event(dev, name, ...)

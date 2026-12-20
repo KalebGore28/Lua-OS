@@ -23,6 +23,9 @@
 --       remove = function(dev) end,        -- the device is gone
 --       event = function(dev, name, ...) end,  -- optional: an event the device sent
 --       tick = function(dev) end,         -- optional: called about once a second
+--       ondemand = true,                   -- optional: tick only while subscribed
+--       subscribed = function(dev) end,    -- optional: its first subscriber came
+--       unsubscribed = function(dev) end,  -- optional: its last one went
 --       childEvent = function(dev, child, name, ...) end,
 --                                          -- optional: an event from a part of the
 --                                          -- device (see devices.addChild)
@@ -43,6 +46,16 @@
 --   network  things connected by cable         component.findComponent(class)
 --   drive    drives FicsIt-Networks put in /dev  filesystem.children("/dev")
 --
+-- Subscriptions: an on-demand driver (ondemand = true) keeps watching a
+-- device, reading it every second, only while some program has subscribed
+-- to it (devices:subscribe); nobody watching, nothing is read, and a
+-- command that wants the device now subscribes, looks, and lets go. All
+-- subscribers share the one tick a second, however many there are. A
+-- subscription belongs to the process that made it and ends with it (a
+-- command that exits or is killed, a service that stops), or when it is
+-- given back (devices:unsubscribe); one made with owner false is kept
+-- until given back.
+--
 -- FicsIt-Networks objects can't be table keys (two handles to the same
 -- object are == but not the same key), so devices are kept in a list and
 -- compared with ==.
@@ -61,6 +74,7 @@ local devices = {
     byKey = {},         -- objects.key(object) -> device
     childByKey = {},    -- objects.key(object) -> child
     byId = {},          -- a network component's id -> device
+    subs = {},          -- subscriptions: {dev, pid (nil: kept until given back)}
 }
 
 -- Local Functions --
@@ -256,8 +270,81 @@ local function attach(self, found)
 end
 
 --- Tells a device's driver it is gone.
+--- One subscriber fewer for dev; the driver hears when it was the last.
+local function release(dev)
+    dev.subscribers = (dev.subscribers or 1) - 1
+    if dev.subscribers <= 0 then
+        dev.subscribers = nil
+        if dev.driver and dev.driver.unsubscribed then
+            local ok, err = pcall(dev.driver.unsubscribed, dev)
+            if not ok then
+                log.warn("devices", "Driver ", dev.driver.name, " failed letting go of ", dev.name, ": ", err)
+            end
+        end
+    end
+end
+
+--- Subscribes to dev: an on-demand driver watches it while any
+--- subscription is held. owner is the PID it belongs to (left out: the
+--- process running now; false: nobody, kept until unsubscribe). Returns
+--- the subscription, for devices:unsubscribe.
+function devices.subscribe(self, dev, owner)
+    if owner == nil then
+        local entry = require("process").running()
+        owner = entry and entry.pid or false
+    end
+    local sub = {dev = dev, pid = owner or nil}
+    insert(self.subs, sub)
+    dev.subscribers = (dev.subscribers or 0) + 1
+    if dev.subscribers == 1 and dev.driver and dev.driver.subscribed then
+        local ok, err = pcall(dev.driver.subscribed, dev)
+        if not ok then
+            log.warn("devices", "Driver ", dev.driver.name, " failed starting to watch ", dev.name, ": ", err)
+        end
+    end
+    return sub
+end
+
+--- Gives a subscription back. True if it was held.
+function devices.unsubscribe(self, sub)
+    for i, s in ipairs(self.subs) do
+        if s == sub then
+            remove(self.subs, i)
+            release(s.dev)
+            return true
+        end
+    end
+    return false
+end
+
+--- How many subscriptions dev has (0: nobody is watching it).
+function devices.subscribers(self, dev)
+    return dev.subscribers or 0
+end
+
+--- Ends the subscriptions of processes that are gone, and of dev if given
+--- (it was removed).
+local function sweep(self, gone)
+    local subs = self.subs
+    if #subs == 0 then
+        return
+    end
+    local processes = require("process").table
+    for i = #subs, 1, -1 do
+        local s = subs[i]
+        if s.dev == gone or (s.pid and not processes[s.pid]) then
+            remove(subs, i)
+            if s.dev ~= gone then
+                release(s.dev)
+            end
+        end
+    end
+end
+
 local function detach(self, i)
     local dev = remove(self.list, i)
+    sweep(self, dev)
+    dev.subscribers = nil
     if dev.key and self.byKey[dev.key] == dev then
         self.byKey[dev.key] = nil
     end
@@ -359,9 +446,18 @@ function devices.scan(self, force)
         attach(self, found)
     end
 
-    -- Drivers that do some work regularly (like routing items).
+    self:tickDrivers()
+end
+
+--- Calls the drivers' ticks (devices:scan does, about once a second):
+--- drivers that do some work regularly, like routing items; an on-demand
+--- one only for the devices someone subscribed to. Subscriptions of
+--- processes that are gone end first.
+function devices.tickDrivers(self)
+    local perf = require("perf")
+    sweep(self)
     for _, dev in ipairs(self.list) do
-        if dev.driver and dev.driver.tick then
+        if dev.driver and dev.driver.tick and (not dev.driver.ondemand or dev.subscribers) then
             local started = perf.on and computer.millis()
             local ok, err = xpcall(dev.driver.tick, function(e)
                 return debug.traceback(tostring(e), 2)
