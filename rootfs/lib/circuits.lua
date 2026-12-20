@@ -177,11 +177,16 @@ local function circuitOf(object)
     return nil
 end
 
--- The entry for a circuit object: the same key (tostring), or the same
--- object by FicsIt-Networks' ==.
+-- The entry for a circuit, by its key (tostring: the same for every handle
+-- to one circuit, see objects.key). objects.same compares the same keys,
+-- so asking it too only cost two more trips into the game for every entry
+-- that wasn't the one.
 local function findEntry(list, circuit, key)
+    if key == "?" then
+        return nil
+    end
     for _, c in ipairs(list) do
-        if c.key == key or objects.same(c.object, circuit) then
+        if c.key == key then
             return c
         end
     end
