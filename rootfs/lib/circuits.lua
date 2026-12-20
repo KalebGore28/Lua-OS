@@ -52,6 +52,14 @@
 -- of its 75, the coal generator making 187.5 of 248 used) and its fuel
 -- went down. While the fuse is blown both read 0 now and 0 at most.
 --
+-- Watching (2026-12-19): the circuits are read every second only while a
+-- program subscribed to a power device (the power drivers are on demand,
+-- see lib/devices.lua; circuits:subscribe takes them all). The power
+-- command reads them itself when it runs. A refresh after a gap (GAP_MS)
+-- reads everything again, as a forced one does, and forgets what was used
+-- before (for a fuse that blows: see BEFORE_MS); a change that happened
+-- in the gap (a fuse, a switch) is logged when it is found.
+--
 -- self.list: {number, key, object, made, used, capacity, max, fuse (true =
 --   blown), batteries = {store, capacity, fraction, input, full, empty} or
 --   nil, poles = {dev...}, machines = {{m, draw, ...}...} (each machine's m.power), cells = {battery...},
@@ -72,6 +80,7 @@ local circuits = {
     STANDBY_MS = 5000, -- how often a still generator's standby is read again (see readGenerator)
     SWITCH_MS = 5000, -- how often a switch's isSwitchOn is read again (see readSwitch)
     MACHINE_MS = 10000, -- how often each machine's circuit and draw are read again (see refresh)
+    GAP_MS = 3000, -- a refresh this long after the last one starts afresh (nobody was watching)
     poles = {}, -- pole devices (from the driver)
     batteries = {}, -- batteries (from the driver): {dev, store, ...}
     switches = {}, -- power switches (from the driver): {dev, on, ...}
@@ -222,6 +231,14 @@ function circuits.refresh(self, force)
     local now = computer.millis()
     if not force and self.refreshed and now - self.refreshed < self.REFRESH_MS then
         return
+    end
+    -- After a gap what was read is old: read it all again.
+    local gap = self.refreshed ~= nil and now - self.refreshed >= self.GAP_MS
+    if gap then
+        force = true
+        for _, c in ipairs(self.list) do
+            c.recent = nil
+        end
     end
     self.refreshed = now
     local found = {}
@@ -448,6 +465,22 @@ function circuits.refresh(self, force)
         sw.sideEntries = nil
         circuits.readSwitch(sw, force)
     end
+end
+
+--- Subscribes to every power device (lib/devices.lua), so the circuits
+--- are read every second for as long as the process runs (or until each is
+--- given back with devices:unsubscribe). The subscriptions, in a list.
+function circuits.subscribe(self)
+    local devices = require("devices")
+    local subs = {}
+    for _, dev in ipairs(devices.list) do
+        if dev.driver and dev.driver.ondemand and dev.driver.tick and
+            (dev.driver.name == "power_pole" or dev.driver.name == "power_switch" or dev.driver.name == "generator" or
+                dev.driver.name == "battery") then
+            insert(subs, devices:subscribe(dev))
+        end
+    end
+    return subs
 end
 
 --- How far back a blown fuse looks for what was used.

@@ -19,6 +19,9 @@ return {
     remove = function(dev)
         circuits:removeBattery(dev)
     end,
+    -- The circuits are read every second only while a program subscribed
+    -- to a power device (power watch does; see circuits.subscribe).
+    ondemand = true,
     tick = function()
         circuits:refresh()
     end

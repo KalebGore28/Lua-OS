@@ -60,6 +60,11 @@ gave it in the game. With one switch it can be left out. A generator is
 its number in power generators, its name (gen0), its nickname, or a kind
 like coal or biomass; with one it can be left out.
 
+Power is read only while something watches it: this command while it runs,
+power watch or wait, or a service that subscribes. Nobody watching, it
+costs nothing, and a fuse that blows or a switch that turns off is logged
+only when it is next read.
+
 In scripts:
   power 1 wait fuse && power 1 reset
   if power 1 wait used above 90% --timeout 60; then echo "nearly full"; fi
@@ -691,7 +696,7 @@ local function waitTest(rest)
     return nil
 end
 
-return function(args, shell)
+local function main(args, shell, held)
     circuits:refresh(true)
     local list = circuits.list
     local o, err = parseArgs(args, list)
@@ -849,6 +854,10 @@ return function(args, shell)
                 shell.print(("[%8.1f] %s"):format(computer.millis() / 1000, summary(c)))
             end
         end
+        -- Watched while it runs: shared with anything else that is.
+        for _, sub in ipairs(circuits:subscribe()) do
+            insert(held, sub)
+        end
         local seen = circuits.seq()
         local nextStats = computer.millis() + o.interval * 1000
         while true do
@@ -905,7 +914,8 @@ return function(args, shell)
     while true do
         if computer.millis() - lastLook >= 500 then
             lastLook = computer.millis()
-            circuits:refresh(true)
+            -- Once a second at most (a forced refresh reads every machine).
+            circuits:refresh()
             for _, c in ipairs(circuits.list) do
                 if inScope(c) and test(c) then
                     if not o.quiet then
@@ -922,4 +932,15 @@ return function(args, shell)
             return FAIL
         end
     end
+end
+
+return function(args, shell)
+    -- Subscriptions end with the process anyway; given back at once here.
+    local held = {}
+    local status = main(args, shell, held)
+    local devices = require("devices")
+    for _, sub in ipairs(held) do
+        devices:unsubscribe(sub)
+    end
+    return status
 end
