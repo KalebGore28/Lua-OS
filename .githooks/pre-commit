@@ -1,0 +1,12 @@
+#!/bin/sh
+# Sets BUILD_ID in rootfs/etc/os-release to the build this commit will be
+# (the commit count, as dev/release and the release workflow count it), so
+# the dev computers' Lua-OS has the right number without anyone bumping it.
+# Turn it on once per clone: git config core.hooksPath .githooks
+f=rootfs/etc/os-release
+[ -f "$f" ] || exit 0
+n=$(( $(git rev-list --count HEAD 2>/dev/null || echo 0) + 1 ))
+if ! grep -q "^BUILD_ID=$n\$" "$f"; then
+    sed -i.bak "s/^BUILD_ID=.*/BUILD_ID=$n/" "$f" && rm -f "$f.bak"
+    git add "$f"
+fi

@@ -1,0 +1,51 @@
+# Publishes a GitHub release for every push to main that changes rootfs/.
+# The build number is the commit count (dev/release), so nobody bumps it;
+# VERSION_ID in rootfs/etc/os-release is still raised by hand for a
+# milestone. Computers download the newest release (luaos-update), and
+# the zip is there for installing by hand.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths: ["rootfs/**", "dev/release"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the build number counts every commit
+
+      - name: Pack
+        id: pack
+        run: |
+          build=$(git rev-list --count HEAD)
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "version=$(sed -n 's/^VERSION_ID=//p' rootfs/etc/os-release)" >> "$GITHUB_OUTPUT"
+          if gh release view "build-$build" > /dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          fi
+          dev/release "$build" dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Publish
+        if: steps.pack.outputs.exists != 'true'
+        run: |
+          gh release create "build-${{ steps.pack.outputs.build }}" dist/* \
+            --target "$GITHUB_SHA" \
+            --title "Lua-OS ${{ steps.pack.outputs.version }} (build ${{ steps.pack.outputs.build }})" \
+            --notes-file dist/notes.md \
+            --latest
+        env:
+          GH_TOKEN: ${{ github.token }}

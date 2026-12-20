@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# dev/release [BUILD] [OUT]   packs a Lua-OS release (the GitHub release
+# workflow runs it; it works the same locally).
+#
+# BUILD is the build number: the number of commits up to HEAD (git
+# rev-list --count), so every commit on main is the next build without
+# anyone bumping it. OUT (default dist/) gets:
+#
+#   os-release            /etc/os-release with BUILD_ID set to BUILD
+#   manifest.txt          what a computer downloads (see below)
+#   luaos-BUILD.zip       the drive's files, to copy into a computer's
+#                         drive folder by hand
+#   notes.md              the release notes: the commits since the last
+#                         build-N tag
+#
+# manifest.txt, one item a line:
+#   LUAOS 1                     the manifest's format
+#   VERSION 0.10                VERSION_ID
+#   BUILD 160
+#   COMMIT <sha>                the files are at
+#                               raw.githubusercontent.com/OWNER/REPO/<sha>/rootfs/PATH
+#   FILE <size> <path>          one for each file, path from the drive's root
+#                               (bin/ls.lua); /etc/os-release is the one
+#                               in the release, not the commit's
+#   DIR <path>                  an empty folder to make (mnt, var/log...)
+# Only files git tracks are in it, under bin boot etc lib usr srv.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+
+build=${1:-$(git rev-list --count HEAD)}
+out=${2:-dist}
+commit=$(git rev-parse HEAD)
+version=$(sed -n 's/^VERSION_ID=//p' rootfs/etc/os-release)
+
+rm -rf "$out"
+mkdir -p "$out"
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+
+sed "s/^BUILD_ID=.*/BUILD_ID=$build/" rootfs/etc/os-release > "$out/os-release"
+
+{
+    echo "LUAOS 1"
+    echo "VERSION $version"
+    echo "BUILD $build"
+    echo "COMMIT $commit"
+    git ls-files -z rootfs/bin rootfs/boot rootfs/etc rootfs/lib rootfs/usr rootfs/srv |
+        while IFS= read -r -d '' f; do
+            path=${f#rootfs/}
+            mkdir -p "$stage/$(dirname "$path")"
+            if [ "$path" = etc/os-release ]; then
+                cp "$out/os-release" "$stage/$path"
+            else
+                cp "$f" "$stage/$path"
+            fi
+            echo "FILE $(wc -c < "$stage/$path" | tr -d ' ') $path"
+        done
+    for d in mnt root tmp var var/log var/lib var/lib/luaos; do
+        mkdir -p "$stage/$d"
+        echo "DIR $d"
+    done
+} > "$out/manifest.txt"
+
+(cd "$stage" && zip -qr -X - .) > "$out/luaos-$build.zip"
+
+# The commits since the last release.
+last=$(git tag --list 'build-*' --sort=-version:refname --merged HEAD | head -1)
+{
+    echo "Lua-OS $version, build $build."
+    echo
+    if [ -n "$last" ]; then
+        echo "Since ${last#build-}:"
+        echo
+        git log --no-merges --format='- %s' "$last..HEAD" -- rootfs
+    else
+        echo "The first release."
+    fi
+    echo
+    echo "To install, copy the zip's files into the computer's drive folder (see the README)."
+} > "$out/notes.md"
+
+echo "Packed Lua-OS $version build $build ($(grep -c '^FILE' "$out/manifest.txt") files) in $out/"

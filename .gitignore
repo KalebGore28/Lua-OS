@@ -22,3 +22,6 @@
 /rootfs/var/spool/
 /rootfs/bin/nc.lua
 /rootfs/etc/conveyor.conf
+
+# Packed releases (dev/release)
+/dist/
