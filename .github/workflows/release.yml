@@ -32,13 +32,21 @@ jobs:
           build=$(git rev-list --count HEAD)
           echo "build=$build" >> "$GITHUB_OUTPUT"
           echo "version=$(sed -n 's/^VERSION_ID=//p' rootfs/etc/os-release)" >> "$GITHUB_OUTPUT"
-          if gh release view "build-$build" > /dev/null 2>&1; then
+          # Published already (a re-run): leave it. A draft is what a run
+          # that failed while uploading leaves: start it again.
+          draft=$(gh release view "build-$build" --json isDraft -q .isDraft 2>/dev/null || echo none)
+          if [ "$draft" = false ]; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
+          elif [ "$draft" = true ]; then
+            gh release delete "build-$build" --yes
           fi
           dev/release "$build" dist
         env:
           GH_TOKEN: ${{ github.token }}
 
+      # Releases are immutable once published (a repository setting): gh
+      # makes a draft, uploads every file, and only then publishes, so a
+      # release never goes out without its files.
       - name: Publish
         if: steps.pack.outputs.exists != 'true'
         run: |
