@@ -9,7 +9,7 @@
 --   lights                     the panels, numbered
 --   lights off                 every panel's lights off (on, toggle)
 --   lights 2 40%               panel 2 at 40% intensity
---   lights color 3             use colour slot 3
+--   lights color 1             use colour slot 1 (red, unless changed in the game)
 --   lights daytime on          only light up at night
 local columns = require("columns")
 local objects = require("objects")
@@ -17,6 +17,9 @@ local objects = require("objects")
 local insert = table.insert
 local read = objects.read
 local OK, FAIL, USAGE = 0, 1, 2
+-- The game's light colour slots and their colours until a player changes
+-- them (the colours can't be read from a panel).
+local SLOTS = {[0] = "white", "red", "yellow", "green", "light blue", "blue", "purple"}
 
 local HELP = [[usage: lights [WHICH] [WHAT]
 
@@ -27,9 +30,11 @@ lights wired to it with a Light Connector, as a group.
   lights 1                     one panel
   lights off                   lights off (on, toggle)
   lights 40%                   intensity, 0% to 100%
-  lights color 3               use colour slot 3 (the slot's colour is set
-                               in the game)
-  lights daytime on            follow the time of day: light only at night
+  lights color 1               use colour slot 1 (0 to 6; their colours are
+                               the game's, shared by every light using the
+                               slot: white, red, yellow, green, light blue,
+                               blue, purple until changed in the game)
+  lights daytime on            the game's night mode: light only at night
                                (daytime off: light all the time)
 
 WHICH   a nickname (set it in the game), a number from the list, all, or a
@@ -69,6 +74,11 @@ local function pick(all, word)
     return #found > 0 and found or nil
 end
 
+--- "slot 1 (red by default)"
+local function slotText(slot)
+    return "slot " .. tostring(slot) .. (SLOTS[slot] and (" (" .. SLOTS[slot] .. " by default)") or "")
+end
+
 --- What a panel is set to now: {on, intensity (0 to 1), slot, daytime}.
 local function state(e)
     local o = e.object
@@ -88,7 +98,7 @@ local function show(entries, shell)
     local rows = {{"#", "NAME", "LIGHTS", "INTENSITY", "COLOUR", "DAYTIME", "DEVICE"}}
     for _, e in ipairs(entries) do
         local s = state(e)
-        insert(rows, {e.number, e.name, onText(s.on), percent(s.intensity), "slot " .. tostring(s.slot),
+        insert(rows, {e.number, e.name, onText(s.on), percent(s.intensity), slotText(s.slot),
                       s.daytime == true and "night only" or (s.daytime == false and "always" or "?"), e.dev.name})
     end
     for _, line in ipairs(columns.format(rows, {width = shell.width or 80, shrink = {2}})) do
@@ -102,7 +112,7 @@ local function details(e, shell)
                     ("panel %d (%s)"):format(e.number, e.dev.name))
     shell.print("  lights:     " .. onText(s.on))
     shell.print("  intensity:  " .. percent(s.intensity))
-    shell.print("  colour:     slot " .. tostring(s.slot))
+    shell.print("  colour:     " .. slotText(s.slot))
     shell.print("  daytime:    " .. (s.daytime == true and "follows the time of day (lights only at night)" or
                     "lights all the time"))
 end
@@ -153,8 +163,8 @@ local function parseArgs(args, all)
         o.set = {field = "intensity", value = n / 100}
     elseif first == "color" or first == "colour" then
         local n = tonumber(second)
-        if not n or n < 0 or n ~= math.floor(n) then
-            return nil, "color takes a colour slot number, like color 3"
+        if not n or not SLOTS[n] or n ~= math.floor(n) then
+            return nil, "color takes a colour slot from 0 to 6, like color 1 (red by default)"
         end
         o.set = {field = "colorSlot", value = n}
     elseif first == "daytime" then
@@ -172,7 +182,7 @@ local function describe(field, value)
     elseif field == "intensity" then
         return "intensity " .. percent(value)
     elseif field == "colorSlot" then
-        return "colour slot " .. tostring(value)
+        return "colour " .. slotText(value)
     end
     return value and "lights only at night" or "lights all the time"
 end
