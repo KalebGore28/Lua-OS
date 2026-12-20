@@ -10,7 +10,7 @@
 --   lights off                 every panel's lights off (on, toggle)
 --   lights 2 40%               panel 2 at 40% intensity
 --   lights color 1             use colour slot 1 (red, unless changed in the game)
---   lights daytime on          only light up at night
+--   lights nightmode on        only light up at night
 local columns = require("columns")
 local objects = require("objects")
 
@@ -34,8 +34,8 @@ lights wired to it with a Light Connector, as a group.
                                the game's, shared by every light using the
                                slot: white, red, yellow, green, light blue,
                                blue, purple until changed in the game)
-  lights daytime on            the game's night mode: light only at night
-                               (daytime off: light all the time)
+  lights nightmode on          the game's night mode: light only at night
+                               (nightmode off: light all the time)
 
 WHICH   a nickname (set it in the game), a number from the list, all, or a
         device name like lights0. Left out: all of them.
@@ -79,11 +79,11 @@ local function slotText(slot)
     return "slot " .. tostring(slot) .. (SLOTS[slot] and (" (" .. SLOTS[slot] .. " by default)") or "")
 end
 
---- What a panel is set to now: {on, intensity (0 to 1), slot, daytime}.
+--- What a panel is set to now: {on, intensity (0 to 1), slot, nightmode}.
 local function state(e)
     local o = e.object
     return {on = read(o, "isLightEnabled"), intensity = read(o, "intensity"), slot = read(o, "colorSlot"),
-            daytime = read(o, "isTimeOfDayAware")}
+            nightmode = read(o, "isTimeOfDayAware")}
 end
 
 local function percent(x)
@@ -95,11 +95,11 @@ local function onText(v)
 end
 
 local function show(entries, shell)
-    local rows = {{"#", "NAME", "LIGHTS", "INTENSITY", "COLOUR", "DAYTIME", "DEVICE"}}
+    local rows = {{"#", "NAME", "LIGHTS", "INTENSITY", "COLOUR", "NIGHT MODE", "DEVICE"}}
     for _, e in ipairs(entries) do
         local s = state(e)
         insert(rows, {e.number, e.name, onText(s.on), percent(s.intensity), slotText(s.slot),
-                      s.daytime == true and "night only" or (s.daytime == false and "always" or "?"), e.dev.name})
+                      s.nightmode == true and "on" or (s.nightmode == false and "off" or "?"), e.dev.name})
     end
     for _, line in ipairs(columns.format(rows, {width = shell.width or 80, shrink = {2}})) do
         shell.print(line)
@@ -113,8 +113,8 @@ local function details(e, shell)
     shell.print("  lights:     " .. onText(s.on))
     shell.print("  intensity:  " .. percent(s.intensity))
     shell.print("  colour:     " .. slotText(s.slot))
-    shell.print("  daytime:    " .. (s.daytime == true and "follows the time of day (lights only at night)" or
-                    "lights all the time"))
+    shell.print("  night mode: " .. (s.nightmode == true and "on (lights only at night)" or
+                    (s.nightmode == false and "off (lights all the time)" or "?")))
 end
 
 --- Reads the words: {which, set = {field, value} or {toggle = true}, quiet,
@@ -133,7 +133,7 @@ local function parseArgs(args, all)
         end
     end
     local first = words[1] and words[1]:lower()
-    local WORDS = {on = true, off = true, toggle = true, color = true, colour = true, daytime = true}
+    local WORDS = {on = true, off = true, toggle = true, color = true, colour = true, nightmode = true}
     if first and not WORDS[first] and not first:find("%%$") then
         local chosen = pick(all, words[1])
         if not chosen then
@@ -148,7 +148,7 @@ local function parseArgs(args, all)
         return o
     end
     local second = words[2] and words[2]:lower()
-    if words[3] or (second and first ~= "color" and first ~= "colour" and first ~= "daytime") then
+    if words[3] or (second and first ~= "color" and first ~= "colour" and first ~= "nightmode") then
         return nil, "too many words (try lights --help)"
     end
     if first == "on" or first == "off" then
@@ -167,9 +167,9 @@ local function parseArgs(args, all)
             return nil, "color takes a colour slot from 0 to 6, like color 1 (red by default)"
         end
         o.set = {field = "colorSlot", value = n}
-    elseif first == "daytime" then
+    elseif first == "nightmode" then
         if second ~= "on" and second ~= "off" then
-            return nil, "daytime on (light only at night) or daytime off (light all the time)"
+            return nil, "nightmode on (light only at night) or nightmode off (light all the time)"
         end
         o.set = {field = "isTimeOfDayAware", value = second == "on"}
     end
@@ -184,7 +184,7 @@ local function describe(field, value)
     elseif field == "colorSlot" then
         return "colour " .. slotText(value)
     end
-    return value and "lights only at night" or "lights all the time"
+    return value and "night mode on: lights only at night" or "night mode off: lights all the time"
 end
 
 return function(args, shell)
