@@ -37,6 +37,8 @@ services:startEnabled()
 -- After a restart for a save load: what it stopped (lib/saveload.lua).
 require("saveload").report()
 
+-- The shell draws the screen from here on (and the boot messages too).
+require("bootscreen").stop()
 local shell_func = filesystem.doFile("/bin/sh.lua")
 local _, shell = processLib.create("shell", shell_func)
 log.status("OK", "init", "Started Shell on tty1")

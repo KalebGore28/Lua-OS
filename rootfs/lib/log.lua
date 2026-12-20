@@ -498,6 +498,10 @@ function log.status(state, source, ...)
     if #log.statuses > log.max_statuses then
         table.remove(log.statuses, 1)
     end
+    -- While booting, the screen shows them as they come (lib/bootscreen.lua).
+    if log.onStatus then
+        pcall(log.onStatus)
+    end
 end
 
 --- The lines in the ring buffer, oldest first: {ms, level, source, text} (named fields).

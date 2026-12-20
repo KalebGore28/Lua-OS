@@ -496,8 +496,15 @@ function devices.scan(self, force)
             detach(self, i)
         end
     end
-    for _, found in ipairs(present) do
-        attach(self, found)
+    -- The computer's own devices first (drive, GPU, screen, cards), then
+    -- the network's: at boot the screen is up before the factory is found,
+    -- so it can show the boot as it goes (see boot/hardware.lua).
+    for pass = 1, 2 do
+        for _, found in ipairs(present) do
+            if (found.id == nil) == (pass == 1) then
+                attach(self, found)
+            end
+        end
     end
 
     self:tickDrivers()
