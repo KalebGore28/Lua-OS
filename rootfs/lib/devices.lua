@@ -68,6 +68,7 @@ local saveload = require("saveload")
 local devices = {
     MODULE_DIR = "/lib/modules",
     SCAN_MS = 1000,     -- how often to look for added or removed hardware
+    PCI_MS = 5000,      -- how often to list the cards in the case
     drivers = {},       -- loaded drivers, in load order
     list = {},          -- devices present now, in the order they were found
     children = {},      -- {object, key, dev}: parts of devices that send their own events
@@ -82,6 +83,7 @@ local insert, remove, sort, concat = table.insert, table.remove, table.sort, tab
 ---------------------
 
 local last_scan = nil
+local last_pci = nil
 -- For each driver match, the components it turned down (id or key -> true).
 local rejected = setmetatable({}, {__mode = "k"})
 
@@ -114,6 +116,38 @@ local function drivesGone(err)
         return
     end
     log.warn("devices", "Could not list the drives in /dev: ", err, " (trying again in ", DRIVE_RETRY_MS / 1000, " s)")
+end
+
+--- Every network component's id (findComponent with an empty nick
+--- matches all), or nil if they can't be listed.
+local function listEverything()
+    if not component then
+        return nil
+    end
+    local ok, found = pcall(component.findComponent, "")
+    return ok and type(found) == "table" and found or nil
+end
+
+--- A set of ids: {count = n, [id] = true}.
+local function idSet(ids)
+    local set = {count = #ids}
+    for _, id in ipairs(ids) do
+        set[id] = true
+    end
+    return set
+end
+
+--- Whether ids are the ones in set (none came, none went).
+local function sameIds(set, ids)
+    if not set or set.count ~= #ids then
+        return false
+    end
+    for _, id in ipairs(ids) do
+        if not set[id] then
+            return false
+        end
+    end
+    return true
 end
 
 --- Finds the objects of one class on one bus. Errors are logged, not raised.
@@ -269,7 +303,6 @@ local function attach(self, found)
     end
 end
 
---- Tells a device's driver it is gone.
 --- One subscriber fewer for dev; the driver hears when it was the last.
 local function release(dev)
     dev.subscribers = (dev.subscribers or 1) - 1
@@ -341,6 +374,7 @@ local function sweep(self, gone)
     end
 end
 
+--- Tells a device's driver it is gone.
 local function detach(self, i)
     local dev = remove(self.list, i)
     sweep(self, dev)
@@ -382,12 +416,26 @@ function devices.scan(self, force)
     local here = {} -- id or key -> true, for each device still present
     local present = {} -- new ones: {object, key, id, driver, match}
     local unlisted = {} -- buses that could not be listed: their devices stay
+    -- Listing each class and going over what it finds, for each driver's
+    -- match, cost 14 to 23 ms a second on steel-factory (44 devices, 28
+    -- matches; the lists themselves 4.4 ms, FicsIt Lua being slow). So
+    -- first every network component is listed at once (0.2 ms): the same
+    -- ids as at the last full look means nothing came or went, and the
+    -- network is left as it is (unlisted). Cards in the case are listed
+    -- every PCI_MS.
+    local everything = listEverything()
+    local same = everything ~= nil and sameIds(self.networkIds, everything)
+    local skip = {network = same, pci = last_pci ~= nil and now - last_pci < self.PCI_MS}
+    if not skip.pci then
+        last_pci = now
+    end
+    local proxyFailed = false
     for _, driver in ipairs(self.drivers) do
         for _, match in ipairs(driver.match) do
             local listKey = match.bus .. "\0" .. tostring(match.class)
             local found = lists[listKey]
             if found == nil then
-                found = listBus(match.bus, match.class) or false
+                found = not skip[match.bus] and listBus(match.bus, match.class) or false
                 lists[listKey] = found
             end
             if found == false then
@@ -409,6 +457,7 @@ function devices.scan(self, force)
                                 local ok, proxy = pcall(component.proxy, id)
                                 object = ok and proxy or nil
                                 k = object and objects.key(object)
+                                proxyFailed = proxyFailed or not k
                             end
                         end
                     else
@@ -433,6 +482,11 @@ function devices.scan(self, force)
         end
     end
 
+    -- What a full look at the network saw, for the next scan to compare
+    -- with (not kept if a component couldn't be fetched: looked at again).
+    if not skip.network then
+        self.networkIds = (everything and not unlisted.network and not proxyFailed) and idSet(everything) or nil
+    end
     if listed then
         perf.add("devices: finding hardware", computer.millis() - listed)
     end
