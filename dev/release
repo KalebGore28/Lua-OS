@@ -10,6 +10,9 @@
 #   manifest.txt          what a computer downloads (see below)
 #   luaos-BUILD.zip       the drive's files, to copy into a computer's
 #                         drive folder by hand
+#   netinstall.lua        rootfs/boot/netinstall.lua, the EEPROM that
+#                         installs Lua-OS over the internet (the README
+#                         links releases/latest/download/netinstall.lua)
 #   notes.md              the release notes: the commits since the last
 #                         build-N tag
 #
@@ -84,6 +87,8 @@ sed "s/^BUILD_ID=.*/BUILD_ID=$build/" rootfs/etc/os-release > "$out/os-release"
 
 (cd "$stage" && zip -qr -X - .) > "$out/luaos-$build.zip"
 
+cp rootfs/boot/netinstall.lua "$out/netinstall.lua"
+
 # The commits since the last release.
 last=$(git tag --list 'build-*' --sort=-version:refname --merged HEAD | head -1)
 {
@@ -97,7 +102,8 @@ last=$(git tag --list 'build-*' --sort=-version:refname --merged HEAD | head -1)
         echo "The first release."
     fi
     echo
-    echo "To install, copy the zip's files into the computer's drive folder (see the README)."
+    echo "To install, paste netinstall.lua into a new computer's EEPROM (it needs an Internet Card),"
+    echo "or copy the zip's files into the computer's drive folder (see the README)."
 } > "$out/notes.md"
 
 echo "Packed Lua-OS $version build $build ($(grep -c '^FILE' "$out/manifest.txt") files) in $out/"

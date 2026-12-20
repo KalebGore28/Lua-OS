@@ -32,6 +32,23 @@ Every command takes `-h` for its help.
 
 ## Install
 
+### From the internet
+
+The computer needs an Internet Card, a GPU with a Screen Driver card (to
+type on) and an empty drive.
+
+1. Open the computer's EEPROM and paste in the contents of
+   [`netinstall.lua`](https://github.com/KalebGore28/Lua-OS/releases/latest/download/netinstall.lua)
+   (the same file as [`boot/netinstall.lua`](rootfs/boot/netinstall.lua)).
+2. Turn the computer on. It asks on screen before it connects to the
+   internet; press `y`. It downloads the newest release onto the drive,
+   puts the real bootloader in the EEPROM and starts Lua-OS.
+
+If a drive already has Lua-OS, the installer offers to start that one
+instead (no internet needed), or to download the newest over it.
+
+### By hand
+
 1. Build the computer with a drive in it, and turn it on once, so the game
    makes the drive's folder:
    `%LOCALAPPDATA%\FactoryGame\Saved\SaveGames\Computers\<drive UUID>` (the
@@ -43,9 +60,11 @@ Every command takes `-h` for its help.
 3. In the game, open the computer's EEPROM and paste in the contents of
    [`boot/eeprom.lua`](rootfs/boot/eeprom.lua). Turn the computer on.
 
-To set up more computers from one that runs Lua-OS, put a second drive in
-it and run `luaos-install` (then move the drive to the new computer and
-paste the EEPROM there).
+### From another Lua-OS computer
+
+Put a second drive in it and run `luaos-install`, then move the drive to
+the new computer and paste [`boot/eeprom.lua`](rootfs/boot/eeprom.lua) into
+its EEPROM.
 
 ## Updates and packages
 
@@ -55,8 +74,9 @@ shares its Lua-OS and its packages with the network. Others update with
 wins.
 
 Each push to `main` makes a new [release](https://github.com/KalebGore28/Lua-OS/releases),
-numbered by build. Downloading a release from inside the game, with an
-Internet Card, is planned.
+numbered by build. With an Internet Card, `luaos-update --from github`
+updates from the newest release and `pacman -S github/NAME` installs a
+package from it. Both ask before they connect to the internet, every time.
 
 ## Developing
 
