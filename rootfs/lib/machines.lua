@@ -426,9 +426,58 @@ function machines.standby(m, moving, now)
     return m.standby
 end
 
+-- How often a working machine gets a full look (see machines.update).
+machines.FULL_MS = 5000
+-- A working machine's draw is read at each look until this many readings
+-- at its recipe and clock speed agree; one whose draw swings with the cycle
+-- (a Quantum Encoder) keeps being read.
+machines.DRAW_SAMPLES = 10
+
+--- One reading of what a working machine draws, into its lowest and highest.
+local function sampleDraw(m)
+    local draw = read(m.object, "powerConsumProducing")
+    if type(draw) == "number" and draw == draw then
+        m.drawLow = math.min(m.drawLow or draw, draw)
+        m.drawHigh = math.max(m.drawHigh or draw, draw)
+        m.drawSamples = (m.drawSamples or 0) + 1
+    end
+end
+
+--- Looks at a machine again. A machine that is working, and whose
+--- progress moved since the last look, only has its progress read (a
+--- finished cycle is counted): FicsIt Lua is slow (in the steel factory
+--- save 100 additions took 2.8 ms) and a full look takes six trips into the
+--- game and much Lua, about 4 ms. The full look comes every FULL_MS, when
+--- progress stands still (stopped, or paused), and after a signal or a
+--- change this computer made (m.checkNow).
 function machines.update(self, m)
+    local progress = read(m.object, "progress")
+    local last = m.progress
+    if m.state == "working" and not m.checkNow and not m.extractor and m.fullAt and type(progress) == "number" and
+        type(last) == "number" and progress ~= last then
+        local now = computer.millis()
+        if now - m.fullAt < machines.FULL_MS then
+            if progress < last - 0.2 then
+                m.made = m.made + 1
+                record(m, "made", {products = m.recipeInfo and m.recipeInfo.products or {}})
+            end
+            m.progress = progress
+            -- What a full look at a working machine would do too.
+            m.stillSince, m.stillReason, m.pending, m.resumedAt, m.standbyAt = nil, nil, nil, nil, now
+            -- Its draw, while it may still swing (see drawSamples).
+            if (m.drawSamples or 0) < machines.DRAW_SAMPLES or m.drawLow ~= m.drawHigh then
+                sampleDraw(m)
+            end
+            return
+        end
+    end
+    m.checkNow = nil
+    m.fullAt = computer.millis() - (m.fullAt == nil and m.phase or 0)
+    self:fullUpdate(m, progress)
+end
+
+function machines.fullUpdate(self, m, progress)
     local o = m.object
-    local progress = read(o, "progress")
     local now = computer.millis()
     local moving = type(progress) == "number" and type(m.progress) == "number" and progress ~= m.progress
     local standby = machines.standby(m, moving, now)
@@ -458,14 +507,10 @@ function machines.update(self, m)
     local potential = read(o, "potential")
     local drawKey = tostring(recipeName) .. "@" .. tostring(potential) .. "x" .. tostring(read(o, "productionBoost"))
     if drawKey ~= m.drawKey then
-        m.drawKey, m.drawLow, m.drawHigh = drawKey, nil, nil
+        m.drawKey, m.drawLow, m.drawHigh, m.drawSamples = drawKey, nil, nil, 0
     end
     if moving and standby ~= true then
-        local draw = read(o, "powerConsumProducing")
-        if type(draw) == "number" and draw == draw then
-            m.drawLow = math.min(m.drawLow or draw, draw)
-            m.drawHigh = math.max(m.drawHigh or draw, draw)
-        end
+        sampleDraw(m)
     end
     if standby ~= true and m.standby == true then
         m.resumedAt = now
@@ -538,6 +583,9 @@ end
 --- Driver API: a machine was found.
 function machines.add(self, dev)
     local m = {dev = dev, object = dev.object, name = machines.typeLabel(dev.object), made = 0, events = {}}
+    -- Machines found together (at boot) get their full looks in different
+    -- seconds (see machines.update).
+    m.phase = (#self.list % 5) * machines.FULL_MS / 5
     if dev.kind == "Extractor" then
         local t = objects.typeName(dev.object)
         m.extractor = EXTRACTORS[t] or {name = m.name, kind = "extractor"}
@@ -735,7 +783,7 @@ function machines.event(self, dev, name, ...)
     log.debug("machine", dev.name, ": ", name, "(", log.str(a), ")")
     if name == "ProductionChanged" then
         m.signal = a
-        m.standbyStale = true
+        m.standbyStale, m.checkNow = true, true
         record(m, "signal", {value = a, quiet = true})
         self:update(m)
     end
@@ -752,6 +800,7 @@ function machines.setRecipe(self, m, class)
     if result == false then
         return false, "the machine refused it"
     end
+    m.checkNow = true
     self:update(m)
     return true
 end

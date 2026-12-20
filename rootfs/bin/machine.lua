@@ -179,6 +179,13 @@ end
 
 local function details(e, shell)
     local m, o = e.m, e.m.object
+    -- A full look first: a working machine's recipe and clock speed are
+    -- otherwise read again only every few seconds (machines.FULL_MS).
+    -- Extractors get a full look every second anyway.
+    if not m.extractor then
+        m.checkNow = true
+        machines:update(m)
+    end
     shell.print(("%s (machine %d, %s%s)"):format(e.name, e.number, e.device, e.nick and (", " .. m.name) or ""))
     local r = m.recipeInfo
     local cycle = read(o, "cycleTime")
@@ -423,6 +430,8 @@ end
 --- Changes one machine; true and what it is now, or false and why.
 local function change(e, o)
     local m = e.m
+    -- Its next look is a full one: clock, boost, recipe and state again.
+    m.checkNow = true
     if m.extractor and (o.action == "recipe") then
         return false, "a " .. (m.extractor.kind or "miner") .. " has no recipe" ..
                    (m.extractor.activator and "" or ": it takes what is under it")
