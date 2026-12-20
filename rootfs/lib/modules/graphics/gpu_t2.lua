@@ -36,21 +36,33 @@ local Grid = textgrid.Grid
 
 local ops = {}
 
+-- What measuring the font found, per GPU: the boot screen and the shell
+-- each make a grid, and measuring costs 69 ms on steel-factory. Measured
+-- again when the screen's size changes.
+local measured = setmetatable({}, {__mode = "k"})
+
 --- A grid as big as the screen allows at FONT_SIZE.
 function ops.newBuffer(object)
     local screen = object:getScreenSize()
-    -- Measure ten characters (and ten lines), so rounding errors spread out.
-    local cell_w = object:measureText("MMMMMMMMMM", FONT_SIZE, true).x / 10
-    local one_line = object:measureText("M", FONT_SIZE, true).y
-    local ten_lines = object:measureText(("M\n"):rep(9) .. "M", FONT_SIZE, true).y
-    -- If drawText understands new lines, the whole screen can be drawn in a
-    -- few calls (see present). Otherwise it is drawn one row at a time.
-    local multiline = ten_lines > one_line * 5
-    local cell_h = multiline and ten_lines / 10 or object:getFontHeight(FONT_SIZE, true)
+    local m = measured[object]
+    if not (m and m.x == screen.x and m.y == screen.y) then
+        -- Measure ten characters (and ten lines), so rounding errors spread out.
+        local cell_w = object:measureText("MMMMMMMMMM", FONT_SIZE, true).x / 10
+        local one_line = object:measureText("M", FONT_SIZE, true).y
+        local ten_lines = object:measureText(("M\n"):rep(9) .. "M", FONT_SIZE, true).y
+        -- If drawText understands new lines, the whole screen can be drawn in a
+        -- few calls (see present). Otherwise it is drawn one row at a time.
+        local multiline = ten_lines > one_line * 5
+        local cell_h = multiline and ten_lines / 10 or object:getFontHeight(FONT_SIZE, true)
+        m = {x = screen.x, y = screen.y, cell_w = cell_w, cell_h = cell_h, multiline = multiline}
+        measured[object] = m
+    end
+    local cell_w, cell_h = m.cell_w, m.cell_h
     if not (cell_w > 0 and cell_h > 0 and screen.x >= cell_w and screen.y >= cell_h) then
+        measured[object] = nil
         error(("screen too small or not ready (%sx%s pixels)"):format(tostring(screen.x), tostring(screen.y)))
     end
-    local grid = setmetatable({cell_w = cell_w, cell_h = cell_h, multiline = multiline}, Grid)
+    local grid = setmetatable({cell_w = cell_w, cell_h = cell_h, multiline = m.multiline}, Grid)
     grid:setSize(screen.x / cell_w, screen.y / cell_h)
     return grid
 end
