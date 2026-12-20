@@ -139,6 +139,68 @@ local function handle(client, line, shell)
     end
 end
 
+-- New computers installing with boot/netinstall.lua (an EEPROM, with no
+-- TCP of its own) ask over UDP on PORT, one request and one reply each:
+--   "luaos-install", "hello"                    broadcast: who shares Lua-OS?
+--     -> "luaos-install", "offer", BUILD, VERSION, HOSTNAME
+--   "luaos-install", "get", ID, PATH, OFFSET, MOST
+--     -> "luaos-install", "data", ID, OFFSET, TOTAL, ENCODING, PIECE
+--        or "luaos-install", "error", ID, MESSAGE
+-- PATH "" is the manifest, in the format of a GitHub release's
+-- manifest.txt (see dev/release); other paths are files in it, sent as
+-- update.encode() gives them, MOST bytes at a time from OFFSET.
+local INSTALL_EMPTY = {"mnt", "root", "tmp", "var", "var/log", "var/lib", "var/lib/luaos"}
+local installer = {manifest = nil, at = 0, allowed = {}, payloads = {}, count = 0}
+
+local function answerInstaller(udp, message)
+    local from, kind = message.from, message[2]
+    if kind == "hello" then
+        local info = release.read("/") or {}
+        udp:sendto(from, update.PORT, "luaos-install", "offer", tostring(info.BUILD_ID or 0), info.VERSION_ID or "-",
+            network:hostname())
+        return
+    elseif kind ~= "get" then
+        return
+    end
+    local id, path = tostring(message[3]), tostring(message[4] or "")
+    local offset, most = math.floor(tonumber(message[5]) or 0), math.floor(tonumber(message[6]) or 4096)
+    most = math.max(256, math.min(most, 16384))
+    -- The manifest is made again after 30 s, so a newer build is offered.
+    if not installer.manifest or millis() - installer.at > 30000 then
+        local info = release.read("/") or {}
+        local lines = {"LUAOS 2", "VERSION " .. (info.VERSION_ID or "-"), "BUILD " .. tostring(info.BUILD_ID or 0),
+                       "COMMIT -"}
+        installer.allowed, installer.payloads, installer.count = {}, {}, 0
+        for _, entry in ipairs(update.manifest("/")) do
+            installer.allowed[entry.path:sub(2)] = true
+            lines[#lines + 1] = ("FILE %d 0 raw %s"):format(entry.size, entry.path:sub(2))
+        end
+        for _, dir in ipairs(INSTALL_EMPTY) do
+            lines[#lines + 1] = "DIR " .. dir
+        end
+        installer.manifest, installer.at = table.concat(lines, "\n") .. "\n", millis()
+    end
+    local p = installer.payloads[path]
+    if not p then
+        if path == "" then
+            p = {"raw", installer.manifest}
+        elseif installer.allowed[path] then
+            local data = files.read("/" .. path)
+            p = data and {update.encode(data)}
+        end
+        if not p then
+            udp:sendto(from, update.PORT, "luaos-install", "error", id, "not a system file: " .. path)
+            return
+        end
+        -- Kept while the installer fetches it (a few files at once).
+        if installer.count >= 8 then
+            installer.payloads, installer.count = {}, 0
+        end
+        installer.payloads[path], installer.count = p, installer.count + 1
+    end
+    udp:sendto(from, update.PORT, "luaos-install", "data", id, offset, #p[2], p[1], p[2]:sub(offset + 1, offset + most))
+end
+
 local function serve(shell)
     local udp, err = socket.udp(update.PORT)
     if not udp then
@@ -169,6 +231,8 @@ local function serve(shell)
                 info = release.read("/") or {}
                 udp:sendto(message.from, update.REPLY_PORT, "luaos-update", "offer", update.PROTOCOL,
                     tostring(info.BUILD_ID or 0), info.VERSION_ID or "-", network:hostname())
+            elseif message[1] == "luaos-install" then
+                answerInstaller(udp, message)
             end
             message = udp:receive()
         end

@@ -8,7 +8,8 @@ local files = require("files")
 
 local bootloader = {
     SOURCE = "/boot/eeprom.lua", -- the bootloader this build ships
-    MARK = "Lua-OS bootloader" -- every Lua-OS EEPROM's first line has it
+    MARK = "Lua-OS bootloader", -- every Lua-OS EEPROM's first line has it
+    WRITE_MS = 10000 -- how long the game may take to write the EEPROM
 }
 
 local LINE = "local BOOT_DRIVE = "
@@ -61,15 +62,23 @@ function bootloader.upToDate(code, shipped)
     return bootloader.bootDrive(code) ~= nil and plain(code) == plain(shipped)
 end
 
---- Writes `code` into the EEPROM and checks it. True, or false and an error.
-function bootloader.write(code)
+--- Writes `code` into the EEPROM and checks it, waiting with tick() (like
+--- shell.tick) until FicsIt-Networks has written it: setEEPROM only queues
+--- the write for the game, so for a moment the old code is still there
+--- (and a reboot then would start it). True, or false and an error.
+function bootloader.write(code, tick)
     local ok, err = pcall(computer.setEEPROM, code)
     if not ok then
         return false, tostring(err)
     end
-    local now = bootloader.current()
-    if now ~= code then
-        return false, "the EEPROM didn't keep the new code"
+    local deadline = computer.millis() + bootloader.WRITE_MS
+    while bootloader.current() ~= code do
+        if computer.millis() > deadline then
+            return false, "the EEPROM didn't keep the new code"
+        end
+        if tick and tick() == false then
+            return false, "interrupted before the EEPROM was written"
+        end
     end
     return true
 end

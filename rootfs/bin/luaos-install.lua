@@ -315,7 +315,7 @@ function install.run(opts, shell)
         shell.print("")
         shell.print("This computer now has two drives with Lua-OS, and could start from either.")
         if yesNo("Always boot it from " .. root.name .. " (the drive running now)? This rewrites its EEPROM.", true) then
-            local ok_set, err = bootloader.write(bootloader.withDrive(shipped, uuid))
+            local ok_set, err = bootloader.write(bootloader.withDrive(shipped, uuid), shell.tick)
             if ok_set then
                 shell.print("The EEPROM now boots " .. root.name .. " (" .. uuid:sub(1, 8) .. ") first.")
             else

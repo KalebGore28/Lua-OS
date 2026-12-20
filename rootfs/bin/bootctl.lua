@@ -89,7 +89,7 @@ end
 
 --- Writes `code` and says what it boots now.
 local function write(shell, code, what)
-    local ok, err = bootloader.write(code)
+    local ok, err = bootloader.write(code, shell.tick)
     if not ok then
         shell.eprint("bootctl: could not write the EEPROM: " .. tostring(err))
         return command.FAILURE

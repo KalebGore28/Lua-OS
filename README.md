@@ -32,20 +32,21 @@ Every command takes `-h` for its help.
 
 ## Install
 
-### From the internet
+### With the network installer
 
-The computer needs an Internet Card, a GPU with a Screen Driver card (to
-type on) and an empty drive.
+The computer needs a GPU with a Screen Driver card (to type on), an empty
+drive, and a Network Card on the same network as a Lua-OS computer that
+runs `luaos-updated`, or an Internet Card.
 
 1. Open the computer's EEPROM and paste in the contents of
    [`netinstall.lua`](https://github.com/KalebGore28/Lua-OS/releases/latest/download/netinstall.lua)
    (the same file as [`boot/netinstall.lua`](rootfs/boot/netinstall.lua)).
-2. Turn the computer on. It asks on screen before it connects to the
-   internet; press `y`. It downloads the newest release onto the drive,
-   puts the real bootloader in the EEPROM and starts Lua-OS.
-
-If a drive already has Lua-OS, the installer offers to start that one
-instead (no internet needed), or to download the newest over it.
+2. Turn the computer on. It asks where to install from: `1` copies Lua-OS
+   from the newest computer on the network that shares it, `2` downloads
+   the newest release from GitHub (it says that connects to the internet).
+   Any other key installs nothing.
+3. It copies Lua-OS onto the drive, puts the real bootloader in the EEPROM
+   and starts Lua-OS.
 
 ### By hand
 
@@ -60,11 +61,11 @@ instead (no internet needed), or to download the newest over it.
 3. In the game, open the computer's EEPROM and paste in the contents of
    [`boot/eeprom.lua`](rootfs/boot/eeprom.lua). Turn the computer on.
 
-### From another Lua-OS computer
+### With a second drive
 
-Put a second drive in it and run `luaos-install`, then move the drive to
-the new computer and paste [`boot/eeprom.lua`](rootfs/boot/eeprom.lua) into
-its EEPROM.
+Put a second drive in a Lua-OS computer and run `luaos-install`, then move
+the drive to the new computer and paste
+[`boot/eeprom.lua`](rootfs/boot/eeprom.lua) into its EEPROM.
 
 ## Updates and packages
 
