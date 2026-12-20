@@ -442,15 +442,37 @@ local function fullscreen(opts, shell, entries, held, delay)
     local rates, ratesAt = {}, -EXTRACTOR_MS
     local s
 
-    local function draw()
+    local seen, room -- what the screen was drawn from (see draw), its rows
+
+    --- What the screen is drawn from, as one string: when it is the same
+    --- as at the last update, nothing would change, and the adding up and
+    --- the lines (slow in FicsIt Lua) are skipped. drawKey holds the
+    --- recipe, clock speed and boost.
+    local function from()
+        local parts = {w, h, tostring(all), scroll}
+        for _, e in ipairs(entries) do
+            local m = e.m
+            insert(parts, tostring(m.state) .. "|" .. tostring(m.detail) .. "|" .. tostring(m.drawKey) .. "|" ..
+                              tostring(rates[m]))
+        end
+        return concat(parts, "\1")
+    end
+
+    --- Draws the screen; unless forced, only when something changed.
+    local function draw(force)
         w, h = screen:getSize()
         if computer.millis() - ratesAt >= EXTRACTOR_MS then
             readRates(entries, rates)
             ratesAt = computer.millis()
         end
+        local now = from()
+        if not force and now == seen then
+            return room
+        end
+        seen = now
         s = survey(entries, rates)
         local lines = body(s, w, all, true)
-        local room = max(1, h - 3) -- the title bar, a blank row, the key bar
+        room = max(1, h - 3) -- the title bar, a blank row, the key bar
         scroll = max(0, min(scroll, #lines - room))
         drawLine(screen, 0, barLine(" FACTORY  " .. host, countsText(s) .. " ", w), w, shown)
         drawLine(screen, 1, {}, w, shown)
@@ -471,7 +493,7 @@ local function fullscreen(opts, shell, entries, held, delay)
         return room
     end
 
-    local room = draw()
+    draw(true)
     local nextAt = computer.millis() + delay * 1000
     while true do
         local action
@@ -509,7 +531,7 @@ local function fullscreen(opts, shell, entries, held, delay)
             break
         end
         if action == "draw" or computer.millis() >= nextAt then
-            room = draw()
+            draw(action == "draw")
             nextAt = computer.millis() + delay * 1000
         end
     end
